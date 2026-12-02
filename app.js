@@ -147,7 +147,21 @@ function App() {
   const delEntry = async e => { await J.del(e.id); for (const p of e.photos || []) { await J.delPhoto(p); forget(p); } setJournal(js => js.filter(x => x.id !== e.id)); };
   const seed = useRef(null), tt = useRef(0);
 
-  useEffect(() => { const f = () => { setRoute(parseHash()); window.scrollTo(0, 0); }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  const [dir, setDir] = useState('fade');
+  const prevR = useRef(route), prevH = useRef(location.hash), scrolls = useRef({});
+  useEffect(() => {
+    const depth = r => r.v === 'home' ? 0 : r.v === 'trip' ? 1 : 2;
+    const f = () => {
+      const nr = parseHash(), pr = prevR.current;
+      scrolls.current[prevH.current] = window.scrollY;
+      let k = depth(nr) - depth(pr); if (!k && nr.v === 'day' && pr.v === 'day') k = nr.n - pr.n;
+      setDir(k > 0 ? 'fwd' : k < 0 ? 'back' : 'fade');
+      prevR.current = nr; prevH.current = location.hash; setRoute(nr);
+      const y = k < 0 ? scrolls.current[location.hash] || 0 : 0;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    };
+    addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
+  }, []);
   useEffect(() => {
     const local = store.load();
     fetch('data/trips.json').then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
@@ -171,9 +185,12 @@ function App() {
   function flash(msg) { setToast(msg); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(''), 2600); }
   const commit = fn => setData(d => { const n = clone(d); fn(n); n.trips.forEach(normTrip); return n; });
   const updTrip = (id, fn, soft) => commit(d => { const t = d.trips.find(x => x.id === id); if (t) { fn(t); t.updated = new Date().toISOString(); if (!soft) t.edited = true; } });
-  const open = (kind, props = {}) => setSheet({ kind, props });
-  const close = () => setSheet(null);
-  const confirm = (msg, ok = '確定') => new Promise(res => setSheet({ kind:'confirm', props:{ msg, ok, res } }));
+  const sheetRef = useRef(null); const [closing, setClosing] = useState(false);
+  const show = sh => { sheetRef.current = sh; setClosing(false); setSheet(sh); };
+  const open = (kind, props = {}) => show({ kind, props });
+  const close = () => { const cur = sheetRef.current; if (!cur) return; setClosing(true);
+    setTimeout(() => { if (sheetRef.current === cur) { sheetRef.current = null; setSheet(null); setClosing(false); } }, 200); };
+  const confirm = (msg, ok = '確定') => new Promise(res => show({ kind:'confirm', props:{ msg, ok, res } }));
 
   useEffect(() => { if (!data) return; const sp = document.getElementById('splash'); if (!sp) return;
     const wait = Math.max(0, 2700 - performance.now());
@@ -182,10 +199,12 @@ function App() {
   const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed, journal, saveEntry, delEntry, reloadJournal, setViewer };
   const S = sheet && SHEETS[sheet.kind];
   return html`<${Ctx.Provider} value=${api}>
-    ${route.v === 'home' && html`<${Home}/>`}
-    ${route.v === 'trip' && html`<${Trip} id=${route.id}/>`}
-    ${route.v === 'day' && html`<${Day} id=${route.id} n=${route.n}/>`}
-    ${S && html`<${S} ...${sheet.props}/>`}
+    <div class=${'page ' + dir} key=${location.hash || '#home'}>
+      ${route.v === 'home' && html`<${Home}/>`}
+      ${route.v === 'trip' && html`<${Trip} id=${route.id}/>`}
+      ${route.v === 'day' && html`<${Day} id=${route.id} n=${route.n}/>`}
+    </div>
+    ${S && html`<div class=${closing ? 'shwrap out' : 'shwrap'}><${S} ...${sheet.props}/></div>`}
     ${viewer && html`<${Viewer} ...${viewer} onClose=${() => setViewer(null)}/>`}
     ${toast && html`<div class="toast" role="status">${toast}</div>`}
   <//>`;
@@ -292,14 +311,16 @@ function Trip({ id }) {
         <button role="tab" aria-selected=${tab === 'check'} onClick=${() => setTab('check')}><${Icon} n="list"/>清單 ${t.checklist.length > 0 && html`<small>${done}/${t.checklist.length}</small>`}</button>
         <button role="tab" aria-selected=${tab === 'notes'} onClick=${() => setTab('notes')}><${Icon} n="note"/>筆記</button>
       </div>
+      <div class="tabpane" key=${tab}>
       ${tab === 'plan' && html`<div>
-        ${t.days.map((d, i) => html`<${DayCard} t=${t} d=${d} i=${i} ents=${tripEnts.filter(e => e.date === d.date)}/>`)}
+        ${t.days.map((d, i) => html`<${DayCard} t=${t} d=${d} i=${i}/>`)}
         ${edit && html`<button class="addday" onClick=${addDay}><${Icon} n="plus"/>新增一天</button>`}
         ${!t.days.length && html`<p class="empty">還沒有任何一天，按右下角 ✎ 開始編輯</p>`}
       </div>`}
       ${tab === 'journal' && html`<${JournalTab} t=${t} ents=${tripEnts}/>`}
       ${tab === 'check' && html`<${Checklist} t=${t}/>`}
       ${tab === 'notes' && html`<${Notes} t=${t}/>`}
+      </div>
     </main>
     <div class="fabs">
       <button class=${'fab' + (edit ? ' on' : '')} aria-label=${edit ? '完成編輯' : '編輯'} aria-pressed=${edit} onClick=${() => setEdit(!edit)}><${Icon} n=${edit ? 'check' : 'pencil'}/></button>
@@ -307,16 +328,12 @@ function Trip({ id }) {
     </div>
   </div>`;
 }
-function DayCard({ t, d, i, ents }) {
+function DayCard({ t, d, i }) {
   const dt = pd(d.date), we = dt.getDay() === 0 || dt.getDay() === 6;
-  const pic = ents.find(e => e.photos && e.photos.length);
-  const quote = !pic && !d.photo && [...ents].reverse().find(e => e.text);
   const times = d.stops.map(s => s.time).filter(Boolean);
   return html`<a class="dcard" id=${'dc' + (i+1)} href=${'#' + dayHash(t.id, i+1)}>
     <div class=${'dcol' + (we ? ' we' : '')}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span>${d.date === today() && html`<span class="tdy">TODAY</span>`}${d.weather && html`<${Icon} n=${d.weather.icon}/>`}</div>
-    ${pic ? html`<div class="dphoto"><${Photo} id=${pic.photos[0]} kind="full" cls="fill"/><b>${d.title}</b>${ents.length > 0 && html`<i class="jcount"><${Icon} n="cam"/>${ents.reduce((a, e) => a + (e.photos || []).length, 0)}</i>`}</div>`
-      : quote ? html`<div class="dtext quote"><b>${d.title || '第 ' + (i+1) + ' 天'}</b><p>${quote.text}</p><small>${ents.length} 則日記</small></div>`
-      : d.photo
+    ${d.photo
       ? html`<div class="dphoto" style=${{ backgroundImage:`url("${d.photo}")` }}><b>${d.title}</b></div>`
       : html`<div class="dtext"><b>${d.title || '第 ' + (i+1) + ' 天'}</b>${d.summary && html`<p>${d.summary}</p>`}<small>${times.length ? `${times[0]} - ${times[times.length-1]}・${d.stops.length} 個地點` : '還沒有安排'}</small></div>`}
   </a>`;
@@ -461,8 +478,8 @@ const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padSt
 function Photo({ id, kind = 'thumb', onClick, cls }) {
   const [u, setU] = useState(() => cachedUrl(id, kind));
   useEffect(() => { let on = true; if (!u) photoUrl(id, kind).then(x => { if (on) setU(x); }).catch(() => {}); return () => { on = false; }; }, [id, kind]);
-  const st = u ? { backgroundImage:`url("${u}")` } : null;
-  return onClick ? html`<button type="button" class=${'pic ' + (cls || '')} style=${st} onClick=${onClick} aria-label="放大照片"></button>` : html`<div class=${'pic ' + (cls || '')} style=${st}></div>`;
+  const st = u ? { backgroundImage:`url("${u}")` } : null, c = 'pic ' + (u ? 'in ' : 'ld ') + (cls || '');
+  return onClick ? html`<button type="button" class=${c} style=${st} onClick=${onClick} aria-label="放大照片"></button>` : html`<div class=${c} style=${st}></div>`;
 }
 function Entry({ e, t, showStop, compact }) {
   const { open, setViewer } = useApp();
@@ -514,7 +531,8 @@ function Viewer({ ids, i, onClose }) {
 function FullImg({ id }) {
   const [u, setU] = useState(() => cachedUrl(id, 'full'));
   useEffect(() => { let on = true; if (!u) photoUrl(id, 'full').then(x => { if (on) setU(x); }); return () => { on = false; }; }, [id]);
-  return u ? html`<img src=${u} alt=""/>` : null;
+  const [ok, setOk] = useState(false);
+  return html`${!ok && html`<span class="spinner" aria-label="載入中"></span>`}${u && html`<img class=${ok ? 'in' : ''} src=${u} alt="" onLoad=${() => setOk(true)}/>`}`;
 }
 function EntrySheet({ tripId, id, date, stop }) {
   const { data, journal, saveEntry, delEntry, close, confirm, open, flash, prefs } = useApp();
@@ -555,7 +573,7 @@ function EntrySheet({ tripId, id, date, stop }) {
     <${F} label=${f.stop ? '寫在「' + f.stop + '」' : '今天的感覺'}><${Area} v=${f.text} set=${v => u('text', v)} rows="4" ph="寫點什麼…好吃的、好看的、好笑的"/><//>
     ${(f.photos.length > 0 || busy > 0) && html`<div class="jpick">
       ${f.photos.map(p => html`<div class="jpt"><${Photo} id=${p}/><button type="button" aria-label="移除這張照片" onClick=${() => rm(p)}><${Icon} n="close"/></button></div>`)}
-      ${Array.from({ length: busy }, () => html`<div class="jpt busy"><span>處理中</span></div>`)}
+      ${Array.from({ length: busy }, () => html`<div class="jpt busy"><span class="spinner sm"></span></div>`)}
     </div>`}
     <div class="jaddrow"><label class="btn filebtn jaddph"><${Icon} n="cam"/>加照片<input type="file" accept="image/*" multiple onChange=${pick}/></label><span class="muted">存壓縮版，原圖還在相簿</span></div>
     <div class="grp">在哪裡・什麼時候</div>
@@ -586,7 +604,7 @@ function JBackupSheet({ tripId }) {
   return html`<${Sheet} title="日記備份・合併" onClose=${close}>
     <p class="muted">這趟旅程有 ${ents.length} 則日記、${count} 張照片。打包成一個檔案，可以存到「檔案」或用 AirDrop、LINE 傳給另一半，對方在這裡「匯入」就會合併，重複的不會多一份。</p>
     <div style="display:grid;gap:10px;margin-top:14px">
-      ${!file ? html`<button class="btn pri" disabled=${!ents.length || !!st} onClick=${build}><${Icon} n="save"/>${st || '製作備份檔'}</button>`
+      ${!file ? html`<button class="btn pri" disabled=${!ents.length || !!st} onClick=${build}>${st ? html`<span class="spinner sm"></span>` : html`<${Icon} n="save"/>`}${st || '製作備份檔'}</button>`
         : html`<button class="btn pri" onClick=${share}><${Icon} n="save"/>分享或存檔（${Math.max(1, Math.round(file.size / 1048576))} MB）</button><button class="btn" onClick=${() => download(name, file)}>直接下載</button>`}
       <span class="btn wide filebtn"><${Icon} n="load"/>${st && file === null && st.startsWith('匯入') ? st : '匯入日記檔（合併另一支手機的）'}<input type="file" accept="application/json,.json" onChange=${imp}/></span>
     </div>

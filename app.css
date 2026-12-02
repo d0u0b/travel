@@ -376,3 +376,35 @@ button.pic{cursor:zoom-in}
 /* iOS date and time fields keep their own width; keep them inside the column */
 .fld input[type=time],.fld input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left}
 .fld input::-webkit-date-and-time-value{text-align:left}
+
+/* Motion: pages slide in the direction you move, tabs and sheets ease in and out */
+@media (prefers-reduced-motion:no-preference){
+  .page.fwd main{animation:pg-r .34s cubic-bezier(.2,.8,.2,1)}
+  .page.back main{animation:pg-l .34s cubic-bezier(.2,.8,.2,1)}
+  .page.fade main{animation:pg-f .3s ease}
+  .page .bar .mid,.page .bar h1{animation:pg-f .4s ease}
+  .page .fabs{animation:fab-in .42s .1s cubic-bezier(.3,1.4,.5,1) both}
+  .tabpane{animation:pg-up .28s ease}
+  .stop.open .more{animation:pg-up .25s ease}
+  .viewer{animation:pg-f .2s ease}
+  .shwrap .scrim{animation:scrim-in .22s ease}
+  .shwrap.out .scrim{animation:scrim-out .2s ease forwards}
+  .shwrap.out .sheet{animation:sheet-out .2s ease forwards}
+  .pic.in,.vp img.in{animation:pg-f .3s ease}
+  @keyframes pg-r{from{opacity:0;transform:translateX(28px)}}
+  @keyframes pg-l{from{opacity:0;transform:translateX(-28px)}}
+  @keyframes pg-f{from{opacity:0}}
+  @keyframes pg-up{from{opacity:0;transform:translateY(8px)}}
+  @keyframes fab-in{from{opacity:0;transform:scale(.6)}}
+  @keyframes scrim-in{from{background:rgba(0,0,0,0)}}
+  @keyframes scrim-out{to{background:rgba(0,0,0,0)}}
+  @keyframes sheet-out{to{transform:translateY(60px);opacity:0}}
+}
+/* Loading states */
+.pic.ld{background-image:linear-gradient(100deg,var(--soft) 30%,color-mix(in srgb,var(--line) 70%,var(--card)) 50%,var(--soft) 70%);background-size:300% 100%;animation:shimmer 1.2s linear infinite}
+@keyframes shimmer{from{background-position:100% 0}to{background-position:-50% 0}}
+.spinner{width:30px;height:30px;border-radius:50%;border:2.5px solid rgba(255,255,255,.25);border-top-color:#fff;animation:spin .8s linear infinite;display:inline-block;flex:none}
+.spinner.sm{width:18px;height:18px;border-width:2px;border-color:color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor}
+.vp{position:relative}
+.vp .spinner{position:absolute;left:50%;top:50%;margin:-15px 0 0 -15px}
+@keyframes spin{to{transform:rotate(360deg)}}

@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#EDEDEB" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon.svg?v=2" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -35,6 +35,11 @@ html[data-theme=dark] #splash{background:#121212;color:#ECECE9}
 html[data-theme=dark] #splash .pin circle{fill:#121212}
 @media (prefers-color-scheme:dark){html:not([data-theme=light]) #splash .pin circle{fill:#121212}}
 #splash p{margin:0;font:600 21px/1.4 "Noto Serif TC","Songti TC",serif;letter-spacing:.38em;padding-left:.38em;opacity:0;animation:sp-fade .7s 1.05s ease-out forwards}
+#splash .dots{display:flex;gap:6px;height:6px;opacity:0;transition:opacity .4s}
+#splash.wait .dots{opacity:1}
+#splash .dots b{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.25;animation:sp-dot 1s infinite}
+#splash .dots b:nth-child(2){animation-delay:.15s}#splash .dots b:nth-child(3){animation-delay:.3s}
+@keyframes sp-dot{50%{opacity:.8}}
 @keyframes sp-draw{to{stroke-dashoffset:0}}
 @keyframes sp-pop{from{transform:scale(0)}to{transform:scale(1)}}
 @keyframes sp-drop{from{opacity:0;transform:translateY(-26px)}to{opacity:1;transform:none}}
@@ -96,7 +101,8 @@ html[data-theme=dark] #splash .pin circle{fill:#121212}
 <div id="splash" aria-hidden="true"><div class="in">
   <svg viewBox="0 0 120 120"><path class="route" d="M30 96 C 36 72, 62 82, 66 62 S 84 44, 92 46"/><circle class="dot" cx="30" cy="96" r="6"/>
     <g class="pin"><path d="M92 14c-9.4 0-16.5 7.2-16.5 16 0 12.5 16.5 27.5 16.5 27.5s16.5-15 16.5-27.5c0-8.8-7.1-16-16.5-16z"/><circle cx="92" cy="30" r="5.5"/></g></svg>
-  <p>旅程手帖</p></div></div>
+  <p>旅程手帖</p><i class="dots" aria-hidden="true"><b></b><b></b><b></b></i></div></div>
+<script>setTimeout(function(){var s=document.getElementById("splash");if(s&&!s.classList.contains("out"))s.classList.add("wait")},3000)</script>
 <div id="app"></div>
 <script type="module" src="app.js"></script>
 </body>
