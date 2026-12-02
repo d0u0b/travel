@@ -317,17 +317,22 @@ button.pic{cursor:zoom-in}
 .jstrip span svg{width:14px;height:14px}
 .jbox{display:grid;gap:10px;padding-top:12px;border-top:1px dashed var(--line);margin-top:4px}
 .jadd{justify-self:start;height:38px;padding:0 14px;background:var(--acc-soft);color:var(--acc-ink)}
-.jent{background:var(--card);border-radius:10px;box-shadow:var(--sh);padding:12px 16px 16px;margin-bottom:14px}
-.jent.compact{box-shadow:none;background:var(--soft);margin:0;padding:10px 14px 14px}
-.jent header{display:flex;align-items:center;gap:8px;min-height:34px}
+.jent{background:var(--card);border-radius:10px;box-shadow:var(--sh);padding:8px 10px 14px 16px;margin-bottom:12px}
+.jent.slim{padding-bottom:12px}
+.jent.compact{box-shadow:none;background:var(--soft);margin:0;padding:6px 8px 12px 14px}
+.jent header{display:flex;align-items:center;gap:8px;min-height:36px}
+.jtx{display:flex;gap:6px;align-items:flex-start}
+.jtx p{flex:1}
+.jent > .jtx:first-child{padding-top:4px}
 .jent time{font:400 16px var(--fn);color:var(--mut)}
 .jstop{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--acc-ink);background:var(--acc-soft);border-radius:999px;padding:2px 10px;max-width:60%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .jstop svg{width:13px;height:13px}
 .jby{font-size:12.5px;color:var(--mut)}
 .jent .ib.sm{width:36px;height:36px;margin-left:auto}
 .jent .ib.sm svg{width:16px;height:16px;color:var(--mut)}
-.jent p{margin:4px 0 0;font-size:15px;line-height:1.85;white-space:pre-line}
-.pics{display:grid;gap:4px;margin-top:10px;border-radius:8px;overflow:hidden}
+.jent p{margin:0;padding-right:6px;font-size:15px;line-height:1.8;white-space:pre-line}
+.jent > .jtx:first-child p{padding-top:4px}
+.pics{display:grid;gap:4px;margin:10px 6px 0 0;border-radius:8px;overflow:hidden}
 .pics .pic{border-radius:0;aspect-ratio:1}
 .pics.n1 .pic{aspect-ratio:4/3}
 .pics.n2{grid-template-columns:1fr 1fr}
@@ -362,3 +367,12 @@ button.pic{cursor:zoom-in}
 .vbar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;color:#fff;font:400 14px var(--fn);letter-spacing:.1em;background:linear-gradient(rgba(0,0,0,.45),transparent)}
 .vbar .ib{color:#fff}
 .vbar .ib:hover{background:rgba(255,255,255,.12)}
+
+.jaddrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-4px 0 4px}
+.jaddph{height:42px;padding:0 16px;font-size:14.5px}
+.jaddrow .muted{font-size:12.5px}
+.jpick{margin:0 0 12px}
+.jf{margin:0 -22px 8px}
+/* iOS date and time fields keep their own width; keep them inside the column */
+.fld input[type=time],.fld input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left}
+.fld input::-webkit-date-and-time-value{text-align:left}

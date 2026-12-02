@@ -315,7 +315,7 @@ function DayCard({ t, d, i, ents }) {
   return html`<a class="dcard" id=${'dc' + (i+1)} href=${'#' + dayHash(t.id, i+1)}>
     <div class=${'dcol' + (we ? ' we' : '')}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span>${d.date === today() && html`<span class="tdy">TODAY</span>`}${d.weather && html`<${Icon} n=${d.weather.icon}/>`}</div>
     ${pic ? html`<div class="dphoto"><${Photo} id=${pic.photos[0]} kind="full" cls="fill"/><b>${d.title}</b>${ents.length > 0 && html`<i class="jcount"><${Icon} n="cam"/>${ents.reduce((a, e) => a + (e.photos || []).length, 0)}</i>`}</div>`
-      : quote ? html`<div class="dtext quote"><b>${d.title || '第 ' + (i+1) + ' 天'}</b><p>${quote.text}</p><small>${quote.by ? quote.by + '・' : ''}${ents.length} 則日記</small></div>`
+      : quote ? html`<div class="dtext quote"><b>${d.title || '第 ' + (i+1) + ' 天'}</b><p>${quote.text}</p><small>${ents.length} 則日記</small></div>`
       : d.photo
       ? html`<div class="dphoto" style=${{ backgroundImage:`url("${d.photo}")` }}><b>${d.title}</b></div>`
       : html`<div class="dtext"><b>${d.title || '第 ' + (i+1) + ' 天'}</b>${d.summary && html`<p>${d.summary}</p>`}<small>${times.length ? `${times[0]} - ${times[times.length-1]}・${d.stops.length} 個地點` : '還沒有安排'}</small></div>`}
@@ -467,19 +467,22 @@ function Photo({ id, kind = 'thumb', onClick, cls }) {
 function Entry({ e, t, showStop, compact }) {
   const { open, setViewer } = useApp();
   const n = (e.photos || []).length;
-  return html`<article class=${'jent' + (compact ? ' compact' : '')}>
-    <header>
+  const head = e.time || (showStop && e.stop);
+  const pen = html`<button class="ib sm" aria-label="編輯這則日記" onClick=${() => open('entry', { tripId:t.id, id:e.id })}><${Icon} n="pencil"/></button>`;
+  return html`<article class=${'jent' + (compact ? ' compact' : '') + (n ? '' : ' slim')}>
+    ${head && html`<header>
       ${e.time && html`<time>${e.time}</time>`}
       ${showStop && e.stop && html`<span class="jstop"><${Icon} n="pin"/>${e.stop}</span>`}
-      ${e.by && html`<span class="jby">${e.by}</span>`}
-      <button class="ib sm" aria-label="編輯這則日記" onClick=${() => open('entry', { tripId:t.id, id:e.id })}><${Icon} n="pencil"/></button>
-    </header>
-    ${e.text && html`<p>${e.text}</p>`}
+      ${pen}
+    </header>`}
+    ${(e.text || !head) && html`<div class="jtx">${e.text && html`<p>${e.text}</p>`}${!head && pen}</div>`}
     ${n > 0 && html`<div class=${'pics n' + Math.min(n, 3)}>${e.photos.map((p, i) => html`<${Photo} id=${p} kind=${n === 1 ? 'full' : 'thumb'} onClick=${() => setViewer({ ids:e.photos, i })}/>`)}</div>`}
   </article>`;
 }
-function JournalTab({ t, ents }) {
+function JournalTab({ t, ents: all }) {
   const { open } = useApp();
+  const [only, setOnly] = useState('all');
+  const ents = all.filter(e => only === 'all' || (only === 'text' ? !!e.text : (e.photos || []).length > 0));
   const td = today(), inTrip = t.start <= td && td <= t.end;
   const dates = new Set(t.days.map(d => d.date));
   const other = ents.filter(e => !dates.has(e.date));
@@ -489,8 +492,9 @@ function JournalTab({ t, ents }) {
       <button class="btn pri" onClick=${() => open('entry', { tripId:t.id, date: inTrip ? td : t.start, stop:null })}><${Icon} n="cam"/>記一筆</button>
       <button class="btn" onClick=${() => open('jbackup', { tripId:t.id })}><${Icon} n="save"/>備份・合併</button>
     </div>
-    ${ents.length > 0 && html`<p class="muted jsum">${ents.length} 則日記・${photos} 張照片，只存在這支手機上</p>`}
-    ${!ents.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>照片和文字只會存在這支手機上。</p>`}
+    ${all.length > 0 && html`<div class="chips jf" role="tablist">${[['all','全部'],['text','只看文字'],['photo','只看照片']].map(([k, l]) => html`<button role="tab" aria-selected=${only === k} onClick=${() => setOnly(k)}>${l}</button>`)}</div>`}
+    ${all.length > 0 && html`<p class="muted jsum">${ents.length} 則・${photos} 張照片，只存在這支手機上</p>`}
+    ${!all.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>照片和文字只會存在這支手機上。</p>`}
     ${t.days.map((d, i) => { const de = ents.filter(e => e.date === d.date); if (!de.length) return null; const dt = pd(d.date);
       return html`<section class="jdaysec"><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em><${Icon} n="next"/></a>
         ${de.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`; })}
@@ -517,7 +521,7 @@ function EntrySheet({ tripId, id, date, stop }) {
   const t = data.trips.find(x => x.id === tripId);
   const e0 = id ? journal.find(x => x.id === id) : null;
   const [f, setF] = useState(() => e0 ? { ...e0, stop: e0.stop || '', photos:[...(e0.photos || [])] }
-    : { id: jid('e'), tripId, date: date || t.start, stop: stop || '', time: (date || t.start) === today() ? nowHM() : '', text:'', photos:[], by: prefs.name || '', created: new Date().toISOString() });
+    : { id: jid('e'), tripId, date: date || t.start, stop: stop || '', time: nowHM(), text:'', photos:[], created: new Date().toISOString() });
   const added = useRef([]), removed = useRef([]); const [busy, setBusy] = useState(0);
   const u = (k, v) => setF(x => ({ ...x, [k]: v }));
   const day = t.days.find(d => d.date === f.date);
@@ -549,16 +553,14 @@ function EntrySheet({ tripId, id, date, stop }) {
   };
   return html`<${Sheet} title=${e0 ? '編輯日記' : '記一筆'} onClose=${cancel} footer=${html`<${Foot} onSave=${save} onDel=${e0 ? del : null}/>`}>
     <${F} label=${f.stop ? '寫在「' + f.stop + '」' : '今天的感覺'}><${Area} v=${f.text} set=${v => u('text', v)} rows="4" ph="寫點什麼…好吃的、好看的、好笑的"/><//>
-    <div class="jpick">
+    ${(f.photos.length > 0 || busy > 0) && html`<div class="jpick">
       ${f.photos.map(p => html`<div class="jpt"><${Photo} id=${p}/><button type="button" aria-label="移除這張照片" onClick=${() => rm(p)}><${Icon} n="close"/></button></div>`)}
       ${Array.from({ length: busy }, () => html`<div class="jpt busy"><span>處理中</span></div>`)}
-      <label class="jpt add"><${Icon} n="cam"/><span>加照片</span><input type="file" accept="image/*" multiple onChange=${pick}/></label>
-    </div>
-    <p class="muted">會存一份壓縮過的照片在這支手機，原圖還在你的相簿。</p>
+    </div>`}
+    <div class="jaddrow"><label class="btn filebtn jaddph"><${Icon} n="cam"/>加照片<input type="file" accept="image/*" multiple onChange=${pick}/></label><span class="muted">存壓縮版，原圖還在相簿</span></div>
     <div class="grp">在哪裡・什麼時候</div>
     <${F} label="哪一天"><${Sel} v=${f.date} set=${v => setF(x => ({ ...x, date:v, stop:'' }))} opts=${dayOpts}/><//>
     <div class="grid2"><${F} label="地點"><${Sel} v=${f.stop} set=${v => u('stop', v)} opts=${stopOpts}/><//><${F} label="時間"><${Txt} type="time" v=${f.time} set=${v => u('time', v)}/><//></div>
-    <${F} label="誰記的"><${Txt} v=${f.by} set=${v => u('by', v)} ph="可以在設定裡填一次就好"/><//>
   <//>`;
 }
 function JBackupSheet({ tripId }) {
@@ -807,8 +809,6 @@ function Settings() {
     if (!seed.current) return flash('讀不到原始資料');
     commit(d => { d.trips = clone(seed.current.trips); d.deleted = []; }); flash('已重設'); go(''); };
   return html`<${Sheet} title="設定" onClose=${close}>
-    <div class="grp">日記</div>
-    <${F} label="你的名字" help="寫在每一則日記上，兩支手機的日記合併後看得出是誰記的"><${Txt} v=${prefs.name || ''} set=${v => setPrefs({ ...prefs, name:v })} ph="例如：吉娃娃"/><//>
     <div class="grp">外觀</div>
     <div class="opts">${[['auto','跟隨系統'],['light','淺色'],['dark','深色']].map(([k, l]) => html`<button aria-pressed=${(prefs.theme || 'auto') === k} onClick=${() => setPrefs({ ...prefs, theme:k })}>${l}</button>`)}</div>
     <div class="grp">資料</div>
