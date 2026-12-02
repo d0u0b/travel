@@ -1,0 +1,608 @@
+import { html, render, useState, useEffect, useRef, useMemo, useContext, createContext } from './vendor/preact-htm.js';
+
+/* ── Constants ── */
+const KEY = 'travel:v1', PREF = 'travel:prefs';
+const MON = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+const WD = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+const WDZ = ['日','一','二','三','四','五','六'];
+const TYPES = { spot:['景點','pin'], temple:['寺廟','temple'], shrine:['神社','torii'], nature:['自然・賞景','leaf'], night:['夜景・點燈','moon'],
+  food:['吃飯','bowl'], shop:['購物','bag'], stay:['住宿','bed'], walk:['步行・出發','walk'], train:['電車','train'], bus:['巴士','bus'], flight:['飛機','plane'] };
+const HL = new Set(['spot','temple','shrine','nature','night']);
+const TAGS = { price:['價錢','ticket'], photo:['拍照','cam'], time:['時間','clock'], book:['需預約','bookmark'], ok:['已完成','check'], warn:['提醒','alert'], game:['遊戲','star'] };
+const LEGK = { jr:'鐵路（藍）', kh:'鐵路（綠）', ei:'鐵路（橘）', sw:'地鐵', bs:'巴士', wk:'步行', ot:'其他' };
+const MODES = { transit:'大眾運輸', walking:'步行', driving:'開車' };
+const WX = { sun:'晴', sunc:'晴時多雲', cloud:'多雲', cloudrain:'多雲時雨', rain:'雨', snow:'雪' };
+const TONES = ['mist','sand','sea','forest','dusk','momiji','ink'];
+const ACCENTS = ['#A3473F','#C47A3A','#B08A3E','#5F7A55','#3F7A80','#4A6596','#6B5B8E','#3D3D3D'];
+
+/* ── Dates (local, never UTC) ── */
+const pd = s => { const [y,m,d] = (s||'').split('-').map(Number); return new Date(y, (m||1)-1, d||1); };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const addDays = (s, n) => { const d = pd(s); d.setDate(d.getDate()+n); return iso(d); };
+const diffDays = (a, b) => Math.round((pd(b) - pd(a)) / 864e5);
+const today = () => iso(new Date());
+const fmtDot = s => s ? s.slice(5).replace('-', '.') : '';
+const clone = o => JSON.parse(JSON.stringify(o));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/* ── Storage ── */
+const store = {
+  load() { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; } },
+  save(d) { try { localStorage.setItem(KEY, JSON.stringify(d)); return true; } catch (e) { return false; } },
+  prefs() { try { return JSON.parse(localStorage.getItem(PREF) || '{}') || {}; } catch (e) { return {}; } },
+  setPrefs(p) { try { localStorage.setItem(PREF, JSON.stringify(p)); } catch (e) {} },
+};
+function normTrip(t) {
+  t.days = (t.days || []).map(d => ({ title:'', summary:'', weather:null, photo:null, ...d, stops: d.stops || [], notes: d.notes || [] }));
+  t.days.sort((a, b) => a.date.localeCompare(b.date));
+  if (t.days.length) { t.start = t.days[0].date; t.end = t.days[t.days.length-1].date; }
+  t.checklist = t.checklist || []; t.sections = t.sections || []; t.budget = t.budget || [];
+  t.cover = t.cover || { image:null, tone:'mist' }; t.accent = t.accent || '#3D3D3D';
+  return t;
+}
+const sortStops = stops => stops.map((s, i) => [s, i]).sort((a, b) => ((a[0].time||'99') .localeCompare(b[0].time||'99')) || a[1]-b[1]).map(x => x[0]);
+
+/* ── Routing: plain #names only ── */
+function parseHash() {
+  const h = decodeURIComponent(location.hash.slice(1)); let m;
+  if ((m = h.match(/^d-(.+)--(\d+)$/))) return { v:'day', id:m[1], n:+m[2] };
+  if ((m = h.match(/^t-(.+)$/))) return { v:'trip', id:m[1] };
+  return { v:'home' };
+}
+const go = h => { if (('#' + h) === location.hash || (!h && !location.hash)) return; location.hash = h; };
+const tripHash = id => 't-' + id;
+const dayHash = (id, n) => `d-${id}--${n}`;
+
+/* ── Helpers ── */
+const Ctx = createContext(null);
+const useApp = () => useContext(Ctx);
+const Icon = ({ n, cls }) => html`<svg class=${'i' + (cls ? ' ' + cls : '')} aria-hidden="true"><use href=${'#i-' + n}/></svg>`;
+const Cover = ({ c, cls }) => c && c.image
+  ? html`<div class=${'cov ' + (cls||'')} style=${{ backgroundImage:`url("${c.image}")` }}></div>`
+  : html`<div class=${'cov tone tone-' + ((c && c.tone) || 'mist') + ' ' + (cls||'')}></div>`;
+function mapUrl(m, trip) {
+  const res = v => v === '飯店' ? (trip.stayAddress || trip.stay || '') : v;
+  const p = new URLSearchParams({ api:'1' });
+  if (m.from) p.set('origin', res(m.from));
+  p.set('destination', res(m.to)); p.set('travelmode', m.mode || 'transit');
+  return 'https://www.google.com/maps/dir/?' + p.toString();
+}
+async function fileToImage(file, max = 1400, q = .8) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const s = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement('canvas'); c.width = Math.round(img.width*s); c.height = Math.round(img.height*s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', q);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {
+    try { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok; } catch (e2) { return false; }
+  }
+}
+function download(name, text) {
+  try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type:'application/json' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); } catch (e) {}
+}
+function tripStatus(trips) {
+  const td = today();
+  for (const t of trips) if (t.start <= td && td <= t.end) { const n = diffDays(t.start, td) + 1; return { t, n, text:`旅程第 ${n} 天`, wx: (t.days[n-1] || {}).weather }; }
+  const up = trips.filter(t => t.start > td).sort((a, b) => a.start.localeCompare(b.start))[0];
+  if (up) return { t: up, text: `${diffDays(td, up.start)} 天後出發` };
+  return null;
+}
+function searchAll(trips, q) {
+  q = q.trim().toLowerCase(); if (!q) return null;
+  const has = s => (s || '').toLowerCase().includes(q);
+  const tr = [], st = [];
+  trips.forEach(t => {
+    if (has(t.title) || has(t.place) || has(t.subtitle)) tr.push(t);
+    t.days.forEach((d, i) => {
+      if (has(d.title) || has(d.summary)) st.push({ t, i, d });
+      d.stops.forEach((s, j) => { if (has(s.title) || has(s.sub) || has(s.desc) || (s.eats||[]).some(e => has(e.name) || has(e.text)) || (s.tags||[]).some(g => has(g.t))) st.push({ t, i, d, s, j }); });
+    });
+  });
+  return { tr, st };
+}
+let pendingOpen = null;
+
+/* ── App ── */
+function App() {
+  const [data, setData] = useState(null);
+  const [route, setRoute] = useState(parseHash());
+  const [edit, setEdit] = useState(false);
+  const [sheet, setSheet] = useState(null);
+  const [toast, setToast] = useState('');
+  const [prefs, setPrefs] = useState(store.prefs());
+  const seed = useRef(null), tt = useRef(0);
+
+  useEffect(() => { const f = () => { setRoute(parseHash()); window.scrollTo(0, 0); }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  useEffect(() => {
+    const local = store.load();
+    fetch('data/trips.json').then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
+      seed.current = s;
+      let d = local && Array.isArray(local.trips) ? local : null;
+      if (!d) d = s ? clone(s) : { version:1, trips:[] };
+      else if (s) { const del = new Set(d.deleted || []), have = new Set(d.trips.map(t => t.id)); s.trips.forEach(t => { if (!have.has(t.id) && !del.has(t.id)) d.trips.push(clone(t)); }); }
+      d.trips.forEach(normTrip); setData(d);
+    });
+  }, []);
+  useEffect(() => { if (!data) return; const t = setTimeout(() => { if (!store.save(data)) flash('儲存空間不足，照片請換小一點或少放幾張'); }, 250); return () => clearTimeout(t); }, [data]);
+  useEffect(() => { const r = document.documentElement; if (prefs.theme === 'dark' || prefs.theme === 'light') r.setAttribute('data-theme', prefs.theme); else r.removeAttribute('data-theme'); store.setPrefs(prefs); }, [prefs]);
+  useEffect(() => { if (route.v === 'home') setEdit(false); }, [route.v]);
+  useEffect(() => { document.body.style.overflow = sheet ? 'hidden' : ''; }, [sheet]);
+
+  function flash(msg) { setToast(msg); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(''), 2600); }
+  const commit = fn => setData(d => { const n = clone(d); fn(n); n.trips.forEach(normTrip); return n; });
+  const updTrip = (id, fn) => commit(d => { const t = d.trips.find(x => x.id === id); if (t) { fn(t); t.updated = new Date().toISOString(); } });
+  const open = (kind, props = {}) => setSheet({ kind, props });
+  const close = () => setSheet(null);
+  const confirm = (msg, ok = '確定') => new Promise(res => setSheet({ kind:'confirm', props:{ msg, ok, res } }));
+
+  if (!data) return html`<div class="boot">旅程手帖</div>`;
+  const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed };
+  const S = sheet && SHEETS[sheet.kind];
+  return html`<${Ctx.Provider} value=${api}>
+    ${route.v === 'home' && html`<${Home}/>`}
+    ${route.v === 'trip' && html`<${Trip} id=${route.id}/>`}
+    ${route.v === 'day' && html`<${Day} id=${route.id} n=${route.n}/>`}
+    ${S && html`<${S} ...${sheet.props}/>`}
+    ${toast && html`<div class="toast" role="status">${toast}</div>`}
+  <//>`;
+}
+
+/* ── Home ── */
+function Home() {
+  const { data, open, commit, setEdit } = useApp();
+  const [q, setQ] = useState(''); const [searching, setSearching] = useState(false);
+  const years = [...new Set(data.trips.map(t => t.start.slice(0, 4)))].sort().reverse();
+  const [year, setYear] = useState('all');
+  const trips = data.trips.filter(t => year === 'all' || t.start.startsWith(year)).sort((a, b) => b.start.localeCompare(a.start));
+  const res = useMemo(() => searchAll(data.trips, q), [q, data]);
+  const st = tripStatus(data.trips);
+  const car = useRef(null); const [idx, setIdx] = useState(0);
+  const td = pd(today());
+  function newTrip() {
+    const s = today(), id = 't' + uid();
+    commit(d => d.trips.push({ id, title:'新的旅程', place:'', subtitle:'', stay:'', stayAddress:'', accent:'#3F7A80', cover:{ image:null, tone:'sea' }, budget:[],
+      days:[0,1,2].map(i => ({ date:addDays(s, i), title:'', summary:'', weather:null, photo:null, stops:[], notes:[] })), checklist:[], sections:[] }));
+    setEdit(true); go(tripHash(id)); setTimeout(() => open('cover', { id }), 60);
+  }
+  const onScroll = e => { const el = e.currentTarget, c = el.children[0]; if (!c) return; setIdx(Math.round(el.scrollLeft / (c.offsetWidth + 14))); };
+  const onKey = e => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; e.preventDefault(); const el = car.current, c = el.children[0]; el.scrollBy({ left:(e.key === 'ArrowRight' ? 1 : -1) * (c.offsetWidth + 14), behavior:'smooth' }); };
+  const openHit = h => { pendingOpen = h.s ? { id:h.t.id, n:h.i+1, j:h.j } : null; go(dayHash(h.t.id, h.i+1)); };
+  return html`
+    <header class="bar">
+      <button class="ib" aria-label="設定" onClick=${() => open('settings')}><${Icon} n="menu"/></button>
+      <label class="yearsel"><span class="sr" hidden>年份</span>
+        <select value=${year} onChange=${e => setYear(e.target.value)} aria-label="年份">
+          <option value="all">${years.length ? '全部' : String(td.getFullYear())}</option>
+          ${years.map(y => html`<option value=${y}>${y}</option>`)}
+        </select><${Icon} n="down"/></label>
+      <div class="r"><button class="ib" aria-label="搜尋" aria-pressed=${searching} onClick=${() => { setSearching(!searching); setQ(''); }}><${Icon} n=${searching ? 'close' : 'search'}/></button></div>
+    </header>
+    <main class="wrap">
+      ${searching && html`<div class="search"><${Icon} n="search"/><input autoFocus type="search" placeholder="搜尋旅程、地點、餐廳…" value=${q} onInput=${e => setQ(e.target.value)} aria-label="搜尋"/></div>`}
+      ${res ? html`<div class="results">
+          ${!res.tr.length && !res.st.length && html`<p class="empty">找不到「${q}」</p>`}
+          ${res.tr.length > 0 && html`<h3>旅程</h3>${res.tr.map(t => html`<a class="res" href=${'#' + tripHash(t.id)}><span class="rt">${pd(t.start).getDate()}<small>${MON[pd(t.start).getMonth()]}</small></span><div><b>${t.title}</b><span>${t.place}・${fmtDot(t.start)} - ${fmtDot(t.end)}</span></div></a>`)}`}
+          ${res.st.length > 0 && html`<h3>行程</h3>${res.st.slice(0, 60).map(h => html`<button class="res" onClick=${() => openHit(h)}><span class="rt">${h.s ? h.s.time || '—' : pd(h.d.date).getDate()}<small>${h.s ? fmtDot(h.d.date) : MON[pd(h.d.date).getMonth()]}</small></span><div><b>${h.s ? h.s.title : h.d.title}</b><span>${h.t.title}・第 ${h.i+1} 天${h.s ? '・' + h.d.title : ''}</span></div></button>`)}`}
+        </div>`
+      : html`
+        <div class="carousel" ref=${car} tabindex="0" aria-label="旅程" onScroll=${onScroll} onKeyDown=${onKey}>
+          ${trips.map(t => { const s = pd(t.start); return html`<a class="tcard" href=${'#' + tripHash(t.id)}>
+            <${Cover} c=${t.cover}/>
+            <div class="dt">${s.getDate()}<small>${MON[s.getMonth()]}</small></div>
+            <div class="nd">${t.days.length} DAYS</div>
+            <div class="ft"><b>${t.title}</b><span>${t.place ? t.place + '・' : ''}${fmtDot(t.start)} - ${fmtDot(t.end)}</span><i></i></div>
+          </a>`; })}
+          <a class="tcard tnew" href="#" role="button" onClick=${e => { e.preventDefault(); newTrip(); }}><div><${Icon} n="plus"/>新增旅程</div></a>
+        </div>
+        ${trips.length > 0 && html`<div class="dots" aria-hidden="true">${[...trips, 0].map((_, i) => html`<i class=${i === idx ? 'on' : ''}></i>`)}</div>`}
+        <a class="pill" href=${st ? '#' + (st.n ? dayHash(st.t.id, st.n) : tripHash(st.t.id)) : '#'} onClick=${e => { if (!st) e.preventDefault(); }}>
+          <${Icon} n=${st && st.wx ? st.wx.icon : 'cal'}/>
+          <div><small>TODAY</small><b>${MON[td.getMonth()]} ${td.getDate()} / ${td.getFullYear()}</b>${st && html`<span>${st.t.title}・${st.text}</span>`}</div>
+        </a>`}
+    </main>
+    <div class="fabs"><button class="fab" aria-label="新增旅程" onClick=${newTrip}><${Icon} n="plus"/></button></div>`;
+}
+
+/* ── Trip ── */
+function Trip({ id }) {
+  const { data, edit, setEdit, open, updTrip } = useApp();
+  const t = data.trips.find(x => x.id === id);
+  const [tab, setTab] = useState(() => { try { return sessionStorage.getItem('tab:' + id) || 'plan'; } catch (e) { return 'plan'; } });
+  useEffect(() => { try { sessionStorage.setItem('tab:' + id, tab); } catch (e) {} }, [tab]);
+  if (!t) return html`<${NotFound}/>`;
+  const s = pd(t.start), td = today();
+  const done = t.checklist.filter(c => c.done).length;
+  const jump = () => { setTab('plan'); setTimeout(() => { const i = t.days.findIndex(d => d.date === td); const el = document.getElementById('dc' + (i >= 0 ? i+1 : 1)); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); }, 30); };
+  const addDay = () => updTrip(id, x => x.days.push({ date: x.days.length ? addDays(x.days[x.days.length-1].date, 1) : today(), title:'', summary:'', weather:null, photo:null, stops:[], notes:[] }));
+  return html`<div class="th" style=${{ '--accent': t.accent }}>
+    <header class="bar">
+      <button class="ib" aria-label="回首頁" onClick=${() => go('')}><${Icon} n="back"/></button>
+      <div class="mid">${MON[s.getMonth()]} / ${s.getFullYear()}</div>
+      <div class="r"><button class="ib" aria-label="旅程選單" onClick=${() => open('tripmenu', { id })}><${Icon} n="more"/></button></div>
+    </header>
+    <main class="wrap">
+      ${edit && html`<div class="editbar"><${Icon} n="pencil"/>編輯模式：點封面、清單或筆記旁的「編輯」修改，按右下角 ✓ 完成</div>`}
+      <section class="hero">
+        <${Cover} c=${t.cover}/>
+        ${edit && html`<button class="sedit editcov" onClick=${() => open('cover', { id })}><${Icon} n="image"/>編輯封面</button>`}
+        <h2>${t.title}</h2>
+        ${t.subtitle && html`<p>${t.subtitle}</p>`}
+        <div class="meta">
+          <span><${Icon} n="cal"/>${t.start.replace(/-/g, '.')} - ${fmtDot(t.end)}・${t.days.length} 天</span>
+          ${t.stay && html`<span><${Icon} n="bed"/>${t.stay}</span>`}
+        </div>
+      </section>
+      ${t.budget.length > 0 && tab === 'plan' && html`<div class="budget">${t.budget.map(b => html`<div><b>${b.value}</b>${b.label}</div>`)}</div>`}
+      <div class="seg" role="tablist">
+        <button role="tab" aria-selected=${tab === 'plan'} onClick=${() => setTab('plan')}><${Icon} n="cal"/>行程</button>
+        <button role="tab" aria-selected=${tab === 'check'} onClick=${() => setTab('check')}><${Icon} n="list"/>清單 ${t.checklist.length > 0 && html`<small>${done}/${t.checklist.length}</small>`}</button>
+        <button role="tab" aria-selected=${tab === 'notes'} onClick=${() => setTab('notes')}><${Icon} n="note"/>筆記</button>
+      </div>
+      ${tab === 'plan' && html`<div>
+        ${t.days.map((d, i) => html`<${DayCard} t=${t} d=${d} i=${i}/>`)}
+        ${edit && html`<button class="addday" onClick=${addDay}><${Icon} n="plus"/>新增一天</button>`}
+        ${!t.days.length && html`<p class="empty">還沒有任何一天，按右下角 ✎ 開始編輯</p>`}
+      </div>`}
+      ${tab === 'check' && html`<${Checklist} t=${t}/>`}
+      ${tab === 'notes' && html`<${Notes} t=${t}/>`}
+    </main>
+    <div class="fabs">
+      <button class=${'fab' + (edit ? ' on' : '')} aria-label=${edit ? '完成編輯' : '編輯'} aria-pressed=${edit} onClick=${() => setEdit(!edit)}><${Icon} n=${edit ? 'check' : 'pencil'}/></button>
+      <button class="fab" aria-label="跳到今天" onClick=${jump}><${Icon} n="cal"/></button>
+    </div>
+  </div>`;
+}
+function DayCard({ t, d, i }) {
+  const dt = pd(d.date), we = dt.getDay() === 0 || dt.getDay() === 6;
+  const times = d.stops.map(s => s.time).filter(Boolean);
+  return html`<a class="dcard" id=${'dc' + (i+1)} href=${'#' + dayHash(t.id, i+1)}>
+    <div class=${'dcol' + (we ? ' we' : '')}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span>${d.date === today() && html`<span class="tdy">TODAY</span>`}${d.weather && html`<${Icon} n=${d.weather.icon}/>`}</div>
+    ${d.photo
+      ? html`<div class="dphoto" style=${{ backgroundImage:`url("${d.photo}")` }}><b>${d.title}</b></div>`
+      : html`<div class="dtext"><b>${d.title || '第 ' + (i+1) + ' 天'}</b>${d.summary && html`<p>${d.summary}</p>`}<small>${times.length ? `${times[0]} - ${times[times.length-1]}・${d.stops.length} 個地點` : '還沒有安排'}</small></div>`}
+  </a>`;
+}
+
+/* ── Day ── */
+function Day({ id, n }) {
+  const { data, edit, setEdit, open } = useApp();
+  const t = data.trips.find(x => x.id === id);
+  const [opened, setOpened] = useState(() => new Set());
+  useEffect(() => {
+    if (pendingOpen && pendingOpen.id === id && pendingOpen.n === n) {
+      const j = pendingOpen.j; pendingOpen = null; setOpened(new Set([j]));
+      setTimeout(() => { const el = document.getElementById('st' + j); if (el) el.scrollIntoView({ block:'center' }); }, 60);
+    } else setOpened(new Set());
+  }, [id, n]);
+  if (!t || !t.days[n-1]) return html`<${NotFound}/>`;
+  const d = t.days[n-1], dt = pd(d.date), we = dt.getDay() === 0 || dt.getDay() === 6;
+  const prev = t.days[n-2], next = t.days[n];
+  const toggle = j => setOpened(s => { const x = new Set(s); x.has(j) ? x.delete(j) : x.add(j); return x; });
+  return html`<div class="th" style=${{ '--accent': t.accent }}>
+    <header class="bar">
+      <button class="ib" aria-label="回到旅程" onClick=${() => go(tripHash(id))}><${Icon} n="back"/></button>
+      <div class="mid">${MON[dt.getMonth()]} ${dt.getDate()} · ${WD[dt.getDay()]}<small>${t.title}・第 ${n} 天</small></div>
+      <div class="r"><button class="ib" aria-label="旅程選單" onClick=${() => open('tripmenu', { id })}><${Icon} n="more"/></button></div>
+    </header>
+    <main class="wrap">
+      ${edit && html`<div class="editbar"><${Icon} n="pencil"/>編輯模式：點地點旁的「編輯」修改內容</div>`}
+      <section class="dhero">
+        ${d.photo && html`<div class="ph" style=${{ backgroundImage:`url("${d.photo}")` }}></div>`}
+        <div class="in">
+          <div class=${'big' + (we ? ' we' : '')}>${dt.getDate()}<small>${WD[dt.getDay()]}</small></div>
+          <h2>${d.title || '第 ' + n + ' 天'}</h2>
+          <p>${d.summary}</p>
+        </div>
+        ${d.weather && html`<div class="wx"><${Icon} n=${d.weather.icon}/><div>${d.weather.text || WX[d.weather.icon]}${d.weather.pop != null && d.weather.pop !== '' && html`<span>・降雨 ${d.weather.pop}%</span>`}</div><b>${d.weather.hi}° / ${d.weather.lo}°</b></div>`}
+        ${edit && html`<div style="padding:0 18px 16px"><button class="btn wide" onClick=${() => open('day', { id, n })}><${Icon} n="pencil"/>編輯這一天（標題、天氣、照片、備註）</button></div>`}
+      </section>
+      <ol class="stops">
+        ${d.stops.map((s, j) => html`<${Stop} t=${t} s=${s} j=${j} open=${opened.has(j)} onToggle=${() => toggle(j)} onEdit=${() => open('stop', { id, n, j })} edit=${edit}/>`)}
+      </ol>
+      ${!d.stops.length && html`<p class="empty">這天還沒有安排${edit ? '' : '，按右下角 ✎ 開始編輯'}</p>`}
+      ${edit && html`<button class="addstop" onClick=${() => open('stop', { id, n, j:null })}><${Icon} n="plus"/>新增地點</button>`}
+      ${d.notes.map(x => html`<div class="dnote"><b>${x.title}</b>${x.text}</div>`)}
+      <nav class="daynav">
+        ${prev ? html`<a href=${'#' + dayHash(id, n-1)}>← 前一天<b>${prev.title || fmtDot(prev.date)}</b></a>` : html`<a href=${'#' + tripHash(id)}>← 回到旅程<b>${t.title}</b></a>`}
+        ${next ? html`<a class="nx" href=${'#' + dayHash(id, n+1)}>下一天 →<b>${next.title || fmtDot(next.date)}</b></a>` : html`<a class="nx" href=${'#' + tripHash(id)}>旅程總覽 →<b>${t.title}</b></a>`}
+      </nav>
+    </main>
+    <div class="fabs">
+      <button class=${'fab' + (edit ? ' on' : '')} aria-label=${edit ? '完成編輯' : '編輯'} aria-pressed=${edit} onClick=${() => setEdit(!edit)}><${Icon} n=${edit ? 'check' : 'pencil'}/></button>
+      <button class="fab" aria-label="下一天" disabled=${!next} onClick=${() => next ? go(dayHash(id, n+1)) : go(tripHash(id))}><${Icon} n=${next ? 'next' : 'cal'}/></button>
+    </div>
+  </div>`;
+}
+function Stop({ t, s, j, open, onToggle, onEdit, edit }) {
+  const ty = TYPES[s.type] || TYPES.spot;
+  const key = (s.tags || []).filter(g => g.k === 'game' || g.k === 'book' || g.k === 'warn');
+  const hasMore = (s.tags||[]).length || (s.legs||[]).length || (s.maps||[]).length || (s.eats||[]).length || (s.info||[]).length || (s.links||[]).length || s.extra || (s.desc||'').length > 50;
+  const tagEl = g => html`<span class=${'tag ' + g.k}><${Icon} n=${(TAGS[g.k] || TAGS.time)[1]}/>${g.t}</span>`;
+  return html`<li class=${'stop' + (open ? ' open' : '')} id=${'st' + j}>
+    <time>${s.time}</time>
+    <span class=${'dot' + (HL.has(s.type) ? ' hl' : '')}><${Icon} n=${ty[1]}/></span>
+    <div class="sb" onClick=${e => { if (e.target.closest('a,button')) return; if (open && !e.target.closest('h3')) return; if (hasMore) onToggle(); }}>
+      <h3><span class="t" role=${hasMore ? 'button' : null} tabindex=${hasMore ? 0 : null} aria-expanded=${hasMore ? open : null}
+        onKeyDown=${e => { if (hasMore && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onToggle(); } }}>${s.title}${s.sub && html`<small>${s.sub}</small>`}</span>
+        ${edit ? html`<button class="sedit" onClick=${onEdit}><${Icon} n="pencil"/>編輯</button>` : hasMore && html`<${Icon} n="down" cls="cv"/>`}</h3>
+      ${s.desc && html`<p class="ds">${s.desc}</p>`}
+      ${!open && key.length > 0 && html`<div class="tags">${key.map(tagEl)}</div>`}
+      ${open && html`<div class="more">
+        ${(s.tags||[]).length > 0 && html`<div class="tags">${s.tags.map(tagEl)}</div>`}
+        ${s.extra && html`<p class="x">${s.extra}</p>`}
+        ${(s.info||[]).length > 0 && html`<ul class="info">${s.info.map(x => html`<li>${x}</li>`)}</ul>`}
+        ${(s.legs||[]).length > 0 && html`<div class="route">${s.legs.map(l => html`<div class="leg"><span class=${'ln ' + (l.k || 'ot')}>${l.line || LEGK[l.k]}</span>${l.text}${l.time && html`<span class="tm">${l.time}</span>`}${l.hint && html`<span class="hint">${l.hint}</span>`}</div>`)}</div>`}
+        ${(s.maps||[]).length > 0 && html`<div class="maps">${s.maps.map(m => html`<a class="mapbtn" href=${mapUrl(m, t)} target="_blank" rel="noopener"><${Icon} n="nav"/><span>Google 地圖・${MODES[m.mode] || '導航'}<small>${m.from || '目前位置'} → ${m.to}</small></span></a>`)}</div>`}
+        ${(s.eats||[]).length > 0 && html`<div class="eats">${s.eats.map(e => html`<div><b>${e.name}</b>${e.text && html`<span>${e.text}</span>`}</div>`)}</div>`}
+        ${(s.links||[]).length > 0 && html`<div class="links">${s.links.map(l => html`<a href=${l.url} target="_blank" rel="noopener">${l.label || l.url}</a>`)}</div>`}
+      </div>`}
+    </div>
+  </li>`;
+}
+
+/* ── Checklist & notes ── */
+function Checklist({ t }) {
+  const { edit, updTrip, open } = useApp();
+  const done = t.checklist.filter(c => c.done).length;
+  return html`<div>
+    ${t.checklist.length > 0 && html`<div class="prog"><span>${done} / ${t.checklist.length}</span><i style=${{ '--p': (100 * done / t.checklist.length) + '%' }}></i></div>`}
+    ${t.checklist.length > 0 && html`<ul class="checks">${t.checklist.map((c, i) => html`<li class=${c.done ? 'done' : ''}>
+      <input type="checkbox" class="cb" id=${'ck-' + i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[i].done = e.target.checked; })}/>
+      <label for=${'ck-' + i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
+      ${edit && html`<button class="sedit" onClick=${() => open('check', { id:t.id, i })}><${Icon} n="pencil"/>編輯</button>`}
+    </li>`)}</ul>`}
+    ${!t.checklist.length && html`<p class="empty">還沒有待辦事項</p>`}
+    ${edit && html`<button class="addrow" onClick=${() => open('check', { id:t.id, i:null })}><${Icon} n="plus"/>新增項目</button>`}
+  </div>`;
+}
+function Notes({ t }) {
+  const { edit, open } = useApp();
+  return html`<div>
+    ${t.sections.map((s, i) => html`<section class="sec"><h3><span>${s.title}</span>${edit && html`<button class="sedit" onClick=${() => open('section', { id:t.id, i })}><${Icon} n="pencil"/>編輯</button>`}</h3>
+      <ul>${s.items.map(it => html`<li>${it.title && html`<b>${it.title}</b>${it.text ? '：' : ''}`}${it.text}${it.meta && html`<small>${it.meta}</small>`}</li>`)}</ul></section>`)}
+    ${!t.sections.length && html`<p class="empty">還沒有筆記，可以記吃什麼、買什麼、交通票券…</p>`}
+    ${edit && html`<button class="addrow" onClick=${() => open('section', { id:t.id, i:null })}><${Icon} n="plus"/>新增分類</button>`}
+  </div>`;
+}
+const NotFound = () => html`<header class="bar"><button class="ib" aria-label="回首頁" onClick=${() => go('')}><${Icon} n="back"/></button><div class="mid">旅程手帖</div><div></div></header><main class="wrap"><p class="empty">找不到這個旅程，可能已經刪除了</p></main>`;
+
+/* ── Sheet parts ── */
+function Sheet({ title, onClose, children, footer }) {
+  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  return html`<div class="scrim" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label=${title}>
+      <div class="sh-h"><h2>${title}</h2><button class="ib" aria-label="關閉" onClick=${onClose}><${Icon} n="close"/></button></div>
+      <div class="sh-b">${children}</div>
+      ${footer && html`<div class="sh-f">${footer}</div>`}
+    </div></div>`;
+}
+const F = ({ label, help, children }) => html`<label class="fld"><span>${label}</span>${children}${help && html`<span class="help">${help}</span>`}</label>`;
+const Txt = ({ v, set, ph, type = 'text', ...r }) => html`<input type=${type} value=${v ?? ''} placeholder=${ph || ''} onInput=${e => set(e.target.value)} ...${r}/>`;
+const Area = ({ v, set, ph, rows = 3 }) => html`<textarea rows=${rows} placeholder=${ph || ''} onInput=${e => set(e.target.value)}>${v ?? ''}</textarea>`;
+const Sel = ({ v, set, opts }) => html`<select value=${v} onChange=${e => set(e.target.value)}>${Object.entries(opts).map(([k, l]) => html`<option value=${k}>${l}</option>`)}</select>`;
+function Rows({ rows, spec, onChange, addLabel, blank }) {
+  const set = (i, k, v) => { const r = rows.slice(); r[i] = { ...r[i], [k]: v }; onChange(r); };
+  const mv = (i, d) => { const j = i + d; if (j < 0 || j >= rows.length) return; const r = rows.slice(); [r[i], r[j]] = [r[j], r[i]]; onChange(r); };
+  return html`<div class="rows">
+    ${rows.map((r, i) => html`<div class="row">
+      <div class="rf">${spec.map(s => html`<label class=${'fld' + (s.w ? ' w' : '')}><span>${s.l}</span>${
+        s.opts ? html`<${Sel} v=${r[s.k] || Object.keys(s.opts)[0]} set=${v => set(i, s.k, v)} opts=${s.opts}/>`
+        : s.area ? html`<${Area} v=${r[s.k]} set=${v => set(i, s.k, v)} ph=${s.ph} rows="2"/>`
+        : html`<${Txt} v=${r[s.k]} set=${v => set(i, s.k, v)} ph=${s.ph}/>`}</label>`)}</div>
+      <div class="rb">
+        <button type="button" aria-label="上移" onClick=${() => mv(i, -1)}><${Icon} n="up"/></button>
+        <button type="button" aria-label="下移" onClick=${() => mv(i, 1)}><${Icon} n="down"/></button>
+        <button type="button" aria-label="刪除" onClick=${() => onChange(rows.filter((_, k) => k !== i))}><${Icon} n="trash"/></button>
+      </div></div>`)}
+    <button type="button" class="add" onClick=${() => onChange([...rows, { ...blank }])}><${Icon} n="plus"/>${addLabel}</button>
+  </div>`;
+}
+function ImagePick({ value, onChange, label }) {
+  const { flash } = useApp();
+  const pick = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { onChange(await fileToImage(f)); } catch (err) { flash('這張照片讀不出來，換一張試試'); } };
+  return html`<div style="display:flex;gap:8px;flex-wrap:wrap">
+    <span class="btn filebtn"><${Icon} n="image"/>${value ? '換照片' : label}<input type="file" accept="image/*" onChange=${pick} aria-label=${label}/></span>
+    ${value && html`<button type="button" class="btn dan" onClick=${() => onChange(null)}><${Icon} n="trash"/>移除照片</button>`}
+  </div>`;
+}
+const Foot = ({ onSave, onDel, delLabel = '刪除' }) => html`${onDel && html`<button type="button" class="btn dan" onClick=${onDel}><${Icon} n="trash"/>${delLabel}</button>`}<button type="button" class="btn pri" onClick=${onSave}><${Icon} n="check"/>儲存</button>`;
+
+/* ── Sheets ── */
+function CoverSheet({ id }) {
+  const { data, updTrip, close } = useApp();
+  const t0 = data.trips.find(x => x.id === id);
+  const [f, setF] = useState(() => ({ title:t0.title, place:t0.place||'', subtitle:t0.subtitle||'', start:t0.start, stay:t0.stay||'', stayAddress:t0.stayAddress||'', accent:t0.accent, cover:{ ...t0.cover }, budget:clone(t0.budget) }));
+  const u = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const save = () => { updTrip(id, t => {
+    const delta = diffDays(t.start, f.start || t.start);
+    Object.assign(t, { title:f.title.trim() || '未命名旅程', place:f.place, subtitle:f.subtitle, stay:f.stay, stayAddress:f.stayAddress, accent:f.accent, cover:f.cover, budget:f.budget.filter(b => b.label || b.value) });
+    if (delta) t.days.forEach(d => { d.date = addDays(d.date, delta); });
+  }); close(); };
+  return html`<${Sheet} title="封面與旅程資訊" onClose=${close} footer=${html`<${Foot} onSave=${save}/>`}>
+    <div class="coverprev"><${Cover} c=${f.cover}/></div>
+    <${ImagePick} value=${f.cover.image} label="選一張封面照片" onChange=${img => u('cover', { ...f.cover, image:img })}/>
+    <div class="grp">沒有照片時的底色</div>
+    <div class="sw tones">${TONES.map(tn => html`<button type="button" class=${'cov tone-' + tn} aria-label=${tn} aria-pressed=${f.cover.tone === tn} onClick=${() => u('cover', { ...f.cover, tone:tn })}></button>`)}</div>
+    <div class="grp">主題色</div>
+    <div class="sw">${ACCENTS.map(c => html`<button type="button" style=${{ background:c }} aria-label=${c} aria-pressed=${f.accent === c} onClick=${() => u('accent', c)}></button>`)}<input type="color" value=${f.accent} onInput=${e => u('accent', e.target.value)} aria-label="自訂顏色"/></div>
+    <div class="grp">基本資料</div>
+    <${F} label="旅程名稱"><${Txt} v=${f.title} set=${v => u('title', v)} ph="例如：京都・錦秋五日"/><//>
+    <div class="grid2"><${F} label="地點"><${Txt} v=${f.place} set=${v => u('place', v)} ph="日本・京都"/><//><${F} label="出發日" help="改日期會整趟一起移動"><${Txt} type="date" v=${f.start} set=${v => u('start', v)}/><//></div>
+    <${F} label="一句話介紹"><${Txt} v=${f.subtitle} set=${v => u('subtitle', v)}/><//>
+    <${F} label="住宿（顯示用）"><${Txt} v=${f.stay} set=${v => u('stay', v)} ph="飯店名稱・離車站幾分鐘"/><//>
+    <${F} label="住宿地址" help="導航的起點或終點填「飯店」就會用這個地址"><${Txt} v=${f.stayAddress} set=${v => u('stayAddress', v)}/><//>
+    <div class="grp">預算</div>
+    <${Rows} rows=${f.budget} onChange=${v => u('budget', v)} addLabel="新增一項" blank=${{ label:'', value:'' }} spec=${[{ k:'label', l:'項目', ph:'門票' }, { k:'value', l:'金額', ph:'¥7,300' }]}/>
+  <//>`;
+}
+function DaySheet({ id, n }) {
+  const { data, updTrip, close, confirm, open } = useApp();
+  const t = data.trips.find(x => x.id === id), d0 = t.days[n-1];
+  const [f, setF] = useState(() => ({ date:d0.date, title:d0.title, summary:d0.summary, photo:d0.photo, notes:clone(d0.notes), wx:d0.weather ? { ...d0.weather } : { icon:'', text:'', hi:'', lo:'', pop:'' } }));
+  const u = (k, v) => setF(x => ({ ...x, [k]: v })); const w = (k, v) => setF(x => ({ ...x, wx: { ...x.wx, [k]: v } }));
+  const save = () => {
+    let newN = n;
+    updTrip(id, x => { const d = x.days[n-1]; Object.assign(d, { date:f.date || d.date, title:f.title, summary:f.summary, photo:f.photo, notes:f.notes.filter(z => z.title || z.text),
+      weather: f.wx.icon ? { icon:f.wx.icon, text:f.wx.text, hi:f.wx.hi === '' ? '' : +f.wx.hi, lo:f.wx.lo === '' ? '' : +f.wx.lo, pop:f.wx.pop === '' ? '' : +f.wx.pop } : null });
+      const sorted = [...x.days].sort((a, b) => a.date.localeCompare(b.date)); newN = sorted.indexOf(d) + 1; });
+    close(); if (newN !== n) setTimeout(() => go(dayHash(id, newN)), 30);
+  };
+  const del = async () => { if (await confirm(`刪除第 ${n} 天和裡面的 ${d0.stops.length} 個地點？`, '刪除')) { updTrip(id, x => { x.days.splice(n-1, 1); }); go(tripHash(id)); } else open('day', { id, n }); };
+  return html`<${Sheet} title=${'編輯第 ' + n + ' 天'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${t.days.length > 1 ? del : null} delLabel="刪除這天"/>`}>
+    <div class="grid2"><${F} label="日期"><${Txt} type="date" v=${f.date} set=${v => u('date', v)}/><//><div></div></div>
+    <${F} label="標題"><${Txt} v=${f.title} set=${v => u('title', v)} ph="例如：下鴨神社・銀閣寺"/><//>
+    <${F} label="簡介"><${Area} v=${f.summary} set=${v => u('summary', v)} rows="2"/><//>
+    <div class="grp">天氣</div>
+    <div class="grid2"><${F} label="天氣"><${Sel} v=${f.wx.icon} set=${v => w('icon', v)} opts=${{ '':'不顯示', ...WX }}/><//><${F} label="說明"><${Txt} v=${f.wx.text} set=${v => w('text', v)} ph="晴時多雲"/><//></div>
+    <div class="grid3"><${F} label="最高 °C"><${Txt} type="number" inputmode="numeric" v=${f.wx.hi} set=${v => w('hi', v)}/><//><${F} label="最低 °C"><${Txt} type="number" inputmode="numeric" v=${f.wx.lo} set=${v => w('lo', v)}/><//><${F} label="降雨 %"><${Txt} type="number" inputmode="numeric" v=${f.wx.pop} set=${v => w('pop', v)}/><//></div>
+    <div class="grp">照片</div>
+    ${f.photo && html`<div class="coverprev"><div class="cov" style=${{ backgroundImage:`url("${f.photo}")` }}></div></div>`}
+    <${ImagePick} value=${f.photo} label="放一張這天的照片" onChange=${v => u('photo', v)}/>
+    <div class="grp">備註・備案</div>
+    <${Rows} rows=${f.notes} onChange=${v => u('notes', v)} addLabel="新增備註" blank=${{ title:'', text:'' }} spec=${[{ k:'title', l:'標題', ph:'如果下雨', w:1 }, { k:'text', l:'內容', area:1, w:1 }]}/>
+  <//>`;
+}
+function StopSheet({ id, n, j }) {
+  const { data, updTrip, close, confirm, open } = useApp();
+  const t = data.trips.find(x => x.id === id);
+  const isNew = j == null;
+  const s0 = isNew ? { time:'', type:'spot', title:'', sub:'', desc:'' } : t.days[n-1].stops[j];
+  const [f, setF] = useState(() => ({ day:n, time:'', type:'spot', title:'', sub:'', desc:'', extra:'', ...clone(s0),
+    tags:clone(s0.tags||[]), legs:clone(s0.legs||[]), maps:clone(s0.maps||[]), eats:clone(s0.eats||[]), links:clone(s0.links||[]), infoTxt:(s0.info||[]).join('\n') }));
+  const u = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const save = () => {
+    const { day, infoTxt, ...s } = f;
+    s.title = s.title.trim() || '未命名地點';
+    s.info = infoTxt.split('\n').map(x => x.trim()).filter(Boolean);
+    for (const k of ['tags','legs','maps','eats','links','info']) { s[k] = (s[k]||[]).filter(r => typeof r === 'string' ? r : Object.values(r).some(v => v && v !== r.k && v !== r.mode)); if (!s[k].length) delete s[k]; }
+    if (!s.extra) delete s.extra;
+    updTrip(id, x => {
+      if (!isNew) x.days[n-1].stops.splice(j, 1);
+      const target = x.days[(+day || n) - 1];
+      target.stops.push(s); target.stops = sortStops(target.stops);
+    });
+    close(); if (+day !== n) setTimeout(() => go(dayHash(id, +day)), 30);
+  };
+  const del = async () => { if (await confirm(`刪除「${s0.title}」？`, '刪除')) updTrip(id, x => { x.days[n-1].stops.splice(j, 1); }); else open('stop', { id, n, j }); };
+  const dayOpts = Object.fromEntries(t.days.map((d, i) => [String(i+1), `第 ${i+1} 天・${fmtDot(d.date)} ${d.title}`]));
+  return html`<${Sheet} title=${isNew ? '新增地點' : '編輯地點'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${isNew ? null : del}/>`}>
+    <div class="grid2"><${F} label="時間"><${Txt} type="time" v=${f.time} set=${v => u('time', v)}/><//><${F} label="類型"><${Sel} v=${f.type} set=${v => u('type', v)} opts=${Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v[0]]))}/><//></div>
+    <${F} label="名稱"><${Txt} v=${f.title} set=${v => u('title', v)} ph="例如：三十三間堂"/><//>
+    <${F} label="副標（當地名稱等）"><${Txt} v=${f.sub} set=${v => u('sub', v)} ph="蓮華王院本堂"/><//>
+    <${F} label="說明"><${Area} v=${f.desc} set=${v => u('desc', v)} rows="4"/><//>
+    <${F} label="小提醒" help="展開後才會看到的補充"><${Area} v=${f.extra} set=${v => u('extra', v)} rows="2"/><//>
+    <${F} label="排在哪一天"><${Sel} v=${String(f.day)} set=${v => u('day', +v)} opts=${dayOpts}/><//>
+    <div class="grp">標籤</div>
+    <${Rows} rows=${f.tags} onChange=${v => u('tags', v)} addLabel="新增標籤" blank=${{ k:'price', t:'' }} spec=${[{ k:'k', l:'種類', opts:Object.fromEntries(Object.entries(TAGS).map(([k, v]) => [k, v[0]])) }, { k:'t', l:'文字', ph:'¥600' }]}/>
+    <div class="grp">交通</div>
+    <${Rows} rows=${f.legs} onChange=${v => u('legs', v)} addLabel="新增一段" blank=${{ k:'jr', line:'', text:'', time:'', hint:'' }} spec=${[{ k:'k', l:'顏色', opts:LEGK }, { k:'line', l:'路線名稱', ph:'JR 奈良線' }, { k:'text', l:'路段', ph:'京都 → 東福寺', w:1 }, { k:'time', l:'時間・價錢', ph:'3 分・¥150', w:1 }, { k:'hint', l:'提示', ph:'8 - 10 號月台', w:1 }]}/>
+    <div class="grp">Google 地圖導航</div>
+    <${Rows} rows=${f.maps} onChange=${v => u('maps', v)} addLabel="新增導航" blank=${{ from:'飯店', to:'', mode:'transit' }} spec=${[{ k:'from', l:'起點', ph:'留空 = 目前位置' }, { k:'to', l:'終點', ph:'地點名稱' }, { k:'mode', l:'方式', opts:MODES, w:1 }]}/>
+    <p class="muted">起點或終點填「飯店」會用封面設定的住宿地址。</p>
+    <div class="grp">吃什麼</div>
+    <${Rows} rows=${f.eats} onChange=${v => u('eats', v)} addLabel="新增餐廳" blank=${{ name:'', text:'' }} spec=${[{ k:'name', l:'名稱', w:1 }, { k:'text', l:'說明', area:1, w:1 }]}/>
+    <div class="grp">更多</div>
+    <${F} label="重點清單" help="一行一點"><${Area} v=${f.infoTxt} set=${v => u('infoTxt', v)} rows="3"/><//>
+    <${Rows} rows=${f.links} onChange=${v => u('links', v)} addLabel="新增連結" blank=${{ label:'', url:'' }} spec=${[{ k:'label', l:'連結文字' }, { k:'url', l:'網址', ph:'https://' }]}/>
+  <//>`;
+}
+function CheckSheet({ id, i }) {
+  const { data, updTrip, close } = useApp();
+  const t = data.trips.find(x => x.id === id), c0 = i == null ? { text:'', sub:'' } : t.checklist[i];
+  const [text, setText] = useState(c0.text); const [sub, setSub] = useState(c0.sub || '');
+  const save = () => { if (!text.trim()) return close(); updTrip(id, x => { if (i == null) x.checklist.push({ id:'c' + uid(), text, sub, done:false }); else Object.assign(x.checklist[i], { text, sub }); }); close(); };
+  const del = () => { updTrip(id, x => { x.checklist.splice(i, 1); }); close(); };
+  return html`<${Sheet} title=${i == null ? '新增項目' : '編輯項目'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del}/>`}>
+    <${F} label="要做的事"><${Txt} v=${text} set=${setText} ph="例如：買水族館門票"/><//>
+    <${F} label="補充"><${Area} v=${sub} set=${setSub} rows="2"/><//>
+  <//>`;
+}
+function SectionSheet({ id, i }) {
+  const { data, updTrip, close } = useApp();
+  const t = data.trips.find(x => x.id === id), s0 = i == null ? { title:'', items:[{ title:'', text:'' }] } : t.sections[i];
+  const [title, setTitle] = useState(s0.title); const [items, setItems] = useState(clone(s0.items));
+  const save = () => { updTrip(id, x => { const s = { title:title.trim() || '筆記', items:items.filter(r => r.title || r.text || r.meta) }; if (i == null) x.sections.push(s); else x.sections[i] = s; }); close(); };
+  const del = () => { updTrip(id, x => { x.sections.splice(i, 1); }); close(); };
+  return html`<${Sheet} title=${i == null ? '新增筆記分類' : '編輯筆記'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del} delLabel="刪除分類"/>`}>
+    <${F} label="分類名稱"><${Txt} v=${title} set=${setTitle} ph="例如：伴手禮"/><//>
+    <${Rows} rows=${items} onChange=${setItems} addLabel="新增一條" blank=${{ title:'', text:'' }} spec=${[{ k:'title', l:'標題', w:1 }, { k:'text', l:'內容', area:1, w:1 }, { k:'meta', l:'小字（地點、價格）', w:1 }]}/>
+  <//>`;
+}
+function TripMenu({ id }) {
+  const { data, commit, close, open, confirm, flash } = useApp();
+  const t = data.trips.find(x => x.id === id);
+  const dup = () => { const nid = 't' + uid(); commit(d => { const c = clone(t); c.id = nid; c.title = t.title + '（副本）'; d.trips.push(c); }); close(); go(tripHash(nid)); };
+  const del = async () => { if (await confirm(`刪除「${t.title}」整趟旅程？刪除後無法復原。`, '刪除旅程')) { commit(d => { d.trips = d.trips.filter(x => x.id !== id); d.deleted = [...(d.deleted || []), id]; }); go(''); } };
+  return html`<${Sheet} title=${t.title} onClose=${close}><div class="menu">
+    <button onClick=${() => open('cover', { id })}><${Icon} n="image"/>編輯封面與旅程資訊</button>
+    <button onClick=${() => open('export', { ids:[id] })}><${Icon} n="save"/>匯出這趟旅程</button>
+    <button onClick=${dup}><${Icon} n="copy"/>複製一份當範本</button>
+    <button class="dan" onClick=${del}><${Icon} n="trash"/>刪除旅程</button>
+  </div><//>`;
+}
+function ExportSheet({ ids }) {
+  const { data, close, flash } = useApp();
+  const trips = ids ? data.trips.filter(t => ids.includes(t.id)) : data.trips;
+  const text = JSON.stringify({ version:1, trips }, null, 1);
+  const name = (ids && trips[0] ? trips[0].title : '全部旅程') + '-' + today() + '.json';
+  return html`<${Sheet} title="匯出" onClose=${close}>
+    <p class="muted">把行程存成一份 JSON 檔，用來備份，或在另一支手機「匯入」。${trips.length} 趟旅程，約 ${Math.max(1, Math.round(text.length / 1024))} KB。</p>
+    <div style="display:grid;gap:10px;margin-top:12px">
+      <button class="btn pri" onClick=${() => download(name, text)}><${Icon} n="save"/>下載檔案</button>
+      <button class="btn" onClick=${async () => flash(await copyText(text) ? '已複製，可以貼到備忘錄或傳給自己' : '複製失敗')}><${Icon} n="copy"/>複製內容</button>
+    </div>
+    <p class="muted" style="margin-top:12px">在預覽頁面裡不能下載，請用「複製內容」。</p>
+  <//>`;
+}
+function ImportSheet() {
+  const { commit, close, flash } = useApp();
+  const [txt, setTxt] = useState('');
+  const apply = raw => { let d; try { d = JSON.parse(raw); } catch (e) { return flash('格式不對，請貼上匯出的內容'); }
+    const list = Array.isArray(d) ? d : d && Array.isArray(d.trips) ? d.trips : d && d.days ? [d] : null;
+    if (!list || !list.length) return flash('裡面沒有旅程');
+    commit(x => { list.forEach(t => { if (!t.id) t.id = 't' + uid(); const k = x.trips.findIndex(y => y.id === t.id); if (k >= 0) x.trips[k] = t; else x.trips.push(t); }); });
+    close(); flash(`匯入 ${list.length} 趟旅程`); };
+  const pick = e => { const f = e.target.files[0]; if (!f) return; f.text().then(apply); };
+  return html`<${Sheet} title="匯入" onClose=${close} footer=${html`<button class="btn pri" disabled=${!txt.trim()} onClick=${() => apply(txt)}><${Icon} n="load"/>匯入貼上的內容</button>`}>
+    <p class="muted">同一趟旅程（id 相同）會被覆蓋，其他的會新增。</p>
+    <span class="btn wide filebtn" style="margin:10px 0 14px"><${Icon} n="load"/>選擇 JSON 檔<input type="file" accept="application/json,.json" onChange=${pick}/></span>
+    <${F} label="或貼上匯出的內容"><${Area} v=${txt} set=${setTxt} rows="6"/><//>
+  <//>`;
+}
+function Settings() {
+  const { data, close, open, prefs, setPrefs, confirm, commit, seed, flash } = useApp();
+  let size = 0; try { size = (localStorage.getItem(KEY) || '').length; } catch (e) {}
+  const reset = async () => { if (!(await confirm('把所有旅程換回內建的原始資料？你在這台手機上的修改都會不見。', '重設'))) return open('settings');
+    if (!seed.current) return flash('讀不到原始資料');
+    commit(d => { d.trips = clone(seed.current.trips); d.deleted = []; }); flash('已重設'); go(''); };
+  return html`<${Sheet} title="設定" onClose=${close}>
+    <div class="grp">外觀</div>
+    <div class="opts">${[['auto','跟隨系統'],['light','淺色'],['dark','深色']].map(([k, l]) => html`<button aria-pressed=${(prefs.theme || 'auto') === k} onClick=${() => setPrefs({ ...prefs, theme:k })}>${l}</button>`)}</div>
+    <div class="grp">資料</div>
+    <div class="menu">
+      <button onClick=${() => open('export', {})}><${Icon} n="save"/>匯出全部旅程</button>
+      <button onClick=${() => open('import')}><${Icon} n="load"/>匯入旅程</button>
+      <button class="dan" onClick=${reset}><${Icon} n="trash"/>重設為原始資料</button>
+    </div>
+    <p class="muted">資料存在這支手機的瀏覽器裡（約 ${Math.round(size / 1024)} KB），不會自動同步到其他裝置；換手機前先匯出。${data.trips.length} 趟旅程。</p>
+    <p class="muted">加到主畫面：iPhone 用 Safari 的「分享 → 加入主畫面」，Android 用 Chrome 選單的「安裝應用程式」。</p>
+  <//>`;
+}
+function ConfirmSheet({ msg, ok, res }) {
+  const { close } = useApp();
+  const done = v => { close(); res(v); };
+  return html`<${Sheet} title="確認" onClose=${() => done(false)} footer=${html`<button class="btn" onClick=${() => done(false)}>取消</button><button class="btn pri" style="background:#B3412F;border-color:#B3412F" onClick=${() => done(true)}>${ok}</button>`}>
+    <p style="margin:4px 0 8px;line-height:1.75">${msg}</p><//>`;
+}
+const SHEETS = { cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
+
+render(html`<${App}/>`, document.getElementById('app'));
+
+if ('serviceWorker' in navigator && location.protocol === 'https:' && !/claude|anthropic/.test(location.hostname)) {
+  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+}
