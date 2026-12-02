@@ -55,6 +55,11 @@ const tripHash = id => 't-' + id;
 const dayHash = (id, n) => `d-${id}--${n}`;
 
 /* ── Helpers ── */
+function carryChecks(fresh, old) {
+  const done = new Map((old.checklist || []).map(c => [c.id, c.done]));
+  fresh.checklist = (fresh.checklist || []).map(c => done.has(c.id) ? { ...c, done: done.get(c.id) } : c);
+  return fresh;
+}
 function Fx({ kind, mode }) {
   const r = useRef(null);
   useEffect(() => startFx(r.current, kind, { mode }), [kind, mode]);
@@ -143,7 +148,11 @@ function App() {
       let d = local && Array.isArray(local.trips) ? local : null;
       if (!d) d = s ? clone(s) : { version:1, trips:[] };
       else if (s) { const del = new Set(d.deleted || []), have = new Set(d.trips.map(t => t.id)); s.trips.forEach(t => { if (!have.has(t.id) && !del.has(t.id)) d.trips.push(clone(t)); });
-        d.trips.forEach(t => { const st = s.trips.find(x => x.id === t.id); if (st && t.fx === undefined && st.fx) t.fx = st.fx; }); }
+        d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); if (!st) return t;
+          if (t.fx === undefined && st.fx) t.fx = st.fx;
+          if ((st.rev || 1) <= (t.rev || 1)) return t;
+          if (t.edited) { t.newer = st.rev || 1; return t; }
+          return carryChecks(clone(st), t); }); }
       d.trips.forEach(normTrip); setData(d);
     });
   }, []);
@@ -154,7 +163,7 @@ function App() {
 
   function flash(msg) { setToast(msg); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(''), 2600); }
   const commit = fn => setData(d => { const n = clone(d); fn(n); n.trips.forEach(normTrip); return n; });
-  const updTrip = (id, fn) => commit(d => { const t = d.trips.find(x => x.id === id); if (t) { fn(t); t.updated = new Date().toISOString(); } });
+  const updTrip = (id, fn, soft) => commit(d => { const t = d.trips.find(x => x.id === id); if (t) { fn(t); t.updated = new Date().toISOString(); if (!soft) t.edited = true; } });
   const open = (kind, props = {}) => setSheet({ kind, props });
   const close = () => setSheet(null);
   const confirm = (msg, ok = '確定') => new Promise(res => setSheet({ kind:'confirm', props:{ msg, ok, res } }));
@@ -175,59 +184,64 @@ function App() {
 }
 
 /* ── Home ── */
+const CATS = { all:['全部旅程','list'], sight:['景點','pin'], food:['吃飯','bowl'], shop:['購物','bag'], move:['交通','train'], stay:['住宿','bed'] };
+const catOf = s => ['spot','temple','shrine','nature','night'].includes(s.type) ? 'sight' : s.type === 'food' ? 'food' : s.type === 'shop' ? 'shop' : s.type === 'stay' ? 'stay' : 'move';
+const inCat = (s, c) => c === 'food' ? (s.type === 'food' || (s.eats || []).length > 0) : catOf(s) === c;
+function TripCard({ t }) {
+  const s = pd(t.start);
+  return html`<a class="tcard" href=${'#' + tripHash(t.id)}>
+    <${Cover} c=${t.cover}/>
+    <div class="dt">${s.getDate()}<small>${MON[s.getMonth()]}</small></div>
+    <div class="nd">${t.days.length} DAYS</div>
+    <div class="ft"><b>${t.title}</b><span>${t.place ? t.place + '・' : ''}${fmtDot(t.start)} - ${fmtDot(t.end)}</span></div>
+  </a>`;
+}
 function Home() {
   const { data, open, commit, setEdit } = useApp();
-  const [q, setQ] = useState(''); const [searching, setSearching] = useState(false);
-  const years = [...new Set(data.trips.map(t => t.start.slice(0, 4)))].sort().reverse();
-  const [year, setYear] = useState('all');
-  const trips = data.trips.filter(t => year === 'all' || t.start.startsWith(year)).sort((a, b) => b.start.localeCompare(a.start));
-  const res = useMemo(() => searchAll(data.trips, q), [q, data]);
+  const [q, setQ] = useState(''); const [searching, setSearching] = useState(false); const [cat, setCat] = useState('all');
+  const td = today();
+  const upcoming = data.trips.filter(t => t.end >= td).sort((a, b) => a.start.localeCompare(b.start));
+  const past = data.trips.filter(t => t.end < td).sort((a, b) => b.start.localeCompare(a.start));
+  const years = [...new Set(past.map(t => t.start.slice(0, 4)))];
   const st = tripStatus(data.trips);
-  const car = useRef(null); const [idx, setIdx] = useState(0);
-  const td = pd(today());
+  const hits = useMemo(() => {
+    if (!searching) return null;
+    const r = searchAll(data.trips, q) || { tr: [...upcoming, ...past], st: [] };
+    if (!q.trim() && cat !== 'all') data.trips.forEach(t => t.days.forEach((d, i) => d.stops.forEach((s, j) => { if (inCat(s, cat)) r.st.push({ t, i, d, s, j }); })));
+    if (cat !== 'all') { r.tr = []; r.st = r.st.filter(h => h.s && inCat(h.s, cat)); }
+    return r;
+  }, [q, cat, searching, data]);
   function newTrip() {
     const s = today(), id = 't' + uid();
-    commit(d => d.trips.push({ id, title:'新的旅程', place:'', subtitle:'', stay:'', stayAddress:'', accent:'#3F7A80', cover:{ image:null, tone:'sea' }, budget:[],
+    commit(d => d.trips.push({ id, title:'新的旅程', place:'', subtitle:'', stay:'', stayAddress:'', accent:'#3F7A80', fx:'none', cover:{ image:null, tone:'sea' }, budget:[], edited:true,
       days:[0,1,2].map(i => ({ date:addDays(s, i), title:'', summary:'', weather:null, photo:null, stops:[], notes:[] })), checklist:[], sections:[] }));
     setEdit(true); go(tripHash(id)); setTimeout(() => open('cover', { id }), 60);
   }
-  const onScroll = e => { const el = e.currentTarget, c = el.children[0]; if (!c) return; setIdx(Math.round(el.scrollLeft / (c.offsetWidth + 14))); };
-  const onKey = e => { if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; e.preventDefault(); const el = car.current, c = el.children[0]; el.scrollBy({ left:(e.key === 'ArrowRight' ? 1 : -1) * (c.offsetWidth + 14), behavior:'smooth' }); };
   const openHit = h => { pendingOpen = h.s ? { id:h.t.id, n:h.i+1, j:h.j } : null; go(dayHash(h.t.id, h.i+1)); };
+  const statusText = st && (st.n ? `旅程第 ${st.n} 天` : (() => { const k = diffDays(td, st.t.start); return k === 0 ? '今天出發' : k === 1 ? '明天出發' : `${k} 天後出發`; })());
   return html`
     <header class="bar">
       <button class="ib" aria-label="設定" onClick=${() => open('settings')}><${Icon} n="menu"/></button>
-      <label class="yearsel"><span class="sr" hidden>年份</span>
-        <select value=${year} onChange=${e => setYear(e.target.value)} aria-label="年份">
-          <option value="all">${years.length ? '全部' : String(td.getFullYear())}</option>
-          ${years.map(y => html`<option value=${y}>${y}</option>`)}
-        </select><${Icon} n="down"/></label>
-      <div class="r"><button class="ib" aria-label="搜尋" aria-pressed=${searching} onClick=${() => { setSearching(!searching); setQ(''); }}><${Icon} n=${searching ? 'close' : 'search'}/></button></div>
+      <h1 class="brand">旅程手帖</h1>
+      <div class="r"><button class="ib" aria-label=${searching ? '關閉搜尋' : '搜尋'} onClick=${() => { setSearching(!searching); setQ(''); setCat('all'); }}><${Icon} n=${searching ? 'close' : 'search'}/></button></div>
     </header>
-    <main class="wrap">
-      ${searching && html`<div class="search"><${Icon} n="search"/><input autoFocus type="search" placeholder="搜尋旅程、地點、餐廳…" value=${q} onInput=${e => setQ(e.target.value)} aria-label="搜尋"/></div>`}
-      ${res ? html`<div class="results">
-          ${!res.tr.length && !res.st.length && html`<p class="empty">找不到「${q}」</p>`}
-          ${res.tr.length > 0 && html`<h3>旅程</h3>${res.tr.map(t => html`<a class="res" href=${'#' + tripHash(t.id)}><span class="rt">${pd(t.start).getDate()}<small>${MON[pd(t.start).getMonth()]}</small></span><div><b>${t.title}</b><span>${t.place}・${fmtDot(t.start)} - ${fmtDot(t.end)}</span></div></a>`)}`}
-          ${res.st.length > 0 && html`<h3>行程</h3>${res.st.slice(0, 60).map(h => html`<button class="res" onClick=${() => openHit(h)}><span class="rt">${h.s ? h.s.time || '—' : pd(h.d.date).getDate()}<small>${h.s ? fmtDot(h.d.date) : MON[pd(h.d.date).getMonth()]}</small></span><div><b>${h.s ? h.s.title : h.d.title}</b><span>${h.t.title}・第 ${h.i+1} 天${h.s ? '・' + h.d.title : ''}</span></div></button>`)}`}
+    <main class="wrap home">
+      ${searching ? html`
+        <div class="search"><${Icon} n="search"/><input autoFocus type="search" placeholder="搜尋旅程、地點、餐廳…" value=${q} onInput=${e => setQ(e.target.value)} aria-label="搜尋"/></div>
+        <div class="chips" role="tablist">${Object.entries(CATS).map(([k, [l, ic]]) => html`<button role="tab" aria-selected=${cat === k} onClick=${() => setCat(k)}><${Icon} n=${ic}/>${l}</button>`)}</div>
+        <div class="results">
+          ${!hits.tr.length && !hits.st.length && html`<p class="empty">${q ? `找不到「${q}」` : '沒有符合的地點'}</p>`}
+          ${hits.tr.length > 0 && html`<h3>旅程</h3>${hits.tr.map(t => html`<a class="res" href=${'#' + tripHash(t.id)}><span class="rt">${pd(t.start).getDate()}<small>${MON[pd(t.start).getMonth()]}</small></span><div><b>${t.title}</b><span>${t.place ? t.place + '・' : ''}${fmtDot(t.start)} - ${fmtDot(t.end)}</span></div></a>`)}`}
+          ${hits.st.length > 0 && html`<h3>${cat === 'all' ? '行程' : CATS[cat][0]}・${hits.st.length}</h3>${hits.st.slice(0, 80).map(h => html`<button class="res" onClick=${() => openHit(h)}><span class="rt">${h.s ? h.s.time || '—' : pd(h.d.date).getDate()}<small>${h.s ? fmtDot(h.d.date) : MON[pd(h.d.date).getMonth()]}</small></span><div><b>${h.s ? h.s.title : h.d.title}</b><span>${h.t.title}・第 ${h.i+1} 天${h.s && h.d.title ? '・' + h.d.title : ''}</span></div></button>`)}`}
         </div>`
       : html`
-        <div class="carousel" ref=${car} tabindex="0" aria-label="旅程" onScroll=${onScroll} onKeyDown=${onKey}>
-          ${trips.map(t => { const s = pd(t.start); return html`<a class="tcard" href=${'#' + tripHash(t.id)}>
-            <${Cover} c=${t.cover}/>
-            <div class="dt">${s.getDate()}<small>${MON[s.getMonth()]}</small></div>
-            <div class="nd">${t.days.length} DAYS</div>
-            <div class="ft"><b>${t.title}</b><span>${t.place ? t.place + '・' : ''}${fmtDot(t.start)} - ${fmtDot(t.end)}</span><i></i></div>
-          </a>`; })}
-          <a class="tcard tnew" href="#" role="button" onClick=${e => { e.preventDefault(); newTrip(); }}><div><${Icon} n="plus"/>新增旅程</div></a>
-        </div>
-        ${trips.length > 0 && html`<div class="dots" aria-hidden="true">${[...trips, 0].map((_, i) => html`<i class=${i === idx ? 'on' : ''}></i>`)}</div>`}
-        <a class="pill" href=${st ? '#' + (st.n ? dayHash(st.t.id, st.n) : tripHash(st.t.id)) : '#'} onClick=${e => { if (!st) e.preventDefault(); }}>
-          <${Icon} n=${st && st.wx ? st.wx.icon : 'cal'}/>
-          <div><small>TODAY</small><b>${MON[td.getMonth()]} ${td.getDate()} / ${td.getFullYear()}</b>${st && html`<span>${st.t.title}・${st.text}</span>`}</div>
-        </a>`}
+        ${st && html`<a class="status" href=${'#' + (st.n ? dayHash(st.t.id, st.n) : tripHash(st.t.id))}>
+          <${Icon} n=${st.wx ? st.wx.icon : 'plane'}/><div><b>${statusText}</b><span>${st.t.title}</span></div><${Icon} n="next" cls="go"/></a>`}
+        ${upcoming.length > 0 && html`<h2 class="gh">即將出發</h2>${upcoming.map(t => html`<${TripCard} t=${t}/>`)}`}
+        ${years.map(y => html`<h2 class="gh">${y}</h2>${past.filter(t => t.start.startsWith(y)).map(t => html`<${TripCard} t=${t}/>`)}`)}
+        ${!data.trips.length && html`<button class="tnew" onClick=${newTrip}><${Icon} n="plus"/>新增第一趟旅程</button>`}`}
     </main>
-    <div class="fabs"><button class="fab" aria-label="新增旅程" onClick=${newTrip}><${Icon} n="plus"/></button></div>`;
+    ${!searching && html`<div class="fabs"><button class="fab" aria-label="新增旅程" onClick=${newTrip}><${Icon} n="plus"/></button></div>`}`;
 }
 
 /* ── Trip ── */
@@ -250,6 +264,7 @@ function Trip({ id }) {
     </header>
     <main class="wrap">
       ${edit && html`<div class="editbar"><${Icon} n="pencil"/>編輯模式：點封面、清單或筆記旁的「編輯」修改，按右下角 ✓ 完成</div>`}
+      ${t.newer && html`<${NewerBar} t=${t}/>`}
       <section class="hero">
         <${Cover} c=${t.cover}/>
         <${Fx} kind=${t.fx} mode="hero"/>
@@ -379,7 +394,7 @@ function Checklist({ t }) {
   return html`<div>
     ${t.checklist.length > 0 && html`<div class="prog"><span>${done} / ${t.checklist.length}</span><i style=${{ '--p': (100 * done / t.checklist.length) + '%' }}></i></div>`}
     ${t.checklist.length > 0 && html`<ul class="checks">${t.checklist.map((c, i) => html`<li class=${c.done ? 'done' : ''}>
-      <input type="checkbox" class="cb" id=${'ck-' + i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[i].done = e.target.checked; })}/>
+      <input type="checkbox" class="cb" id=${'ck-' + i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[i].done = e.target.checked; }, true)}/>
       <label for=${'ck-' + i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
       ${edit && html`<button class="sedit" onClick=${() => open('check', { id:t.id, i })}><${Icon} n="pencil"/>編輯</button>`}
     </li>`)}</ul>`}
@@ -395,6 +410,16 @@ function Notes({ t }) {
     ${!t.sections.length && html`<p class="empty">還沒有筆記，可以記吃什麼、買什麼、交通票券…</p>`}
     ${edit && html`<button class="addrow" onClick=${() => open('section', { id:t.id, i:null })}><${Icon} n="plus"/>新增分類</button>`}
   </div>`;
+}
+function NewerBar({ t }) {
+  const { seed, commit, flash, confirm } = useApp();
+  const take = async () => {
+    if (!(await confirm('換成新版行程？你在這支手機上改過的內容會被新版取代（清單打勾會保留）。', '換成新版'))) return;
+    const st = seed.current && seed.current.trips.find(x => x.id === t.id); if (!st) return;
+    commit(d => { const k = d.trips.findIndex(x => x.id === t.id); d.trips[k] = carryChecks(clone(st), d.trips[k]); }); flash('已換成新版');
+  };
+  const keep = () => commit(d => { const x = d.trips.find(y => y.id === t.id); x.rev = x.newer; delete x.newer; });
+  return html`<div class="newer"><${Icon} n="load"/><span>這趟旅程有更新的版本</span><button class="sedit" onClick=${take}>換成新版</button><button class="sedit" onClick=${keep}>保留我的</button></div>`;
 }
 const NotFound = () => html`<header class="bar"><button class="ib" aria-label="回首頁" onClick=${() => go('')}><${Icon} n="back"/></button><div class="mid">旅程手帖</div><div></div></header><main class="wrap"><p class="empty">找不到這個旅程，可能已經刪除了</p></main>`;
 
