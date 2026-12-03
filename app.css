@@ -281,7 +281,11 @@ svg.i{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .sw button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
 .sw input[type=color]{width:40px;height:40px;border:1px solid var(--line);border-radius:50%;padding:0;background:transparent;cursor:pointer}
 .tones button{width:56px;height:40px;border-radius:8px}
-.coverprev{height:120px;border-radius:10px;position:relative;overflow:hidden;margin-bottom:10px}
+.coverprev{aspect-ratio:16/10;border-radius:10px;position:relative;overflow:hidden;margin-bottom:12px}
+.coverprev.drag{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.coverprev.drag:active{cursor:grabbing}
+.draghint{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:2;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:rgba(0,0,0,.45);color:#fff;font-size:12.5px;padding:5px 12px;border-radius:999px;pointer-events:none}
+.draghint svg{width:14px;height:14px}
 .coverprev .cov{position:absolute;inset:0}
 .filebtn{position:relative;overflow:hidden}
 .filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
@@ -408,3 +412,12 @@ button.pic{cursor:zoom-in}
 .vp{position:relative}
 .vp .spinner{position:absolute;left:50%;top:50%;margin:-15px 0 0 -15px}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+.sh-f.ask{align-items:center;flex-wrap:wrap}
+.sh-f.ask span{flex:1 0 100%;font-size:14px;font-weight:500}
+.sh-f.ask .btn{flex:1}
+@media (prefers-reduced-motion:no-preference){.sh-f.ask{animation:pg-up .2s ease}}
+.sw input[type=color]{-webkit-appearance:none;appearance:none;overflow:hidden}
+.sw input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.sw input[type=color]::-webkit-color-swatch{border:0;border-radius:50%}
+.sw input[type=color]::-moz-color-swatch{border:0;border-radius:50%}

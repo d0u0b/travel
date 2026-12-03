@@ -82,7 +82,7 @@ const Ctx = createContext(null);
 const useApp = () => useContext(Ctx);
 const Icon = ({ n, cls }) => html`<svg class=${'i' + (cls ? ' ' + cls : '')} aria-hidden="true"><use href=${'#i-' + n}/></svg>`;
 const Cover = ({ c, cls }) => c && c.image
-  ? html`<div class=${'cov ' + (cls||'')} style=${{ backgroundImage:`url("${c.image}")` }}></div>`
+  ? html`<div class=${'cov ' + (cls||'')} style=${{ backgroundImage:`url("${c.image}")`, backgroundPosition: c.pos || '50% 50%' }}></div>`
   : html`<div class=${'cov tone tone-' + ((c && c.tone) || 'mist') + ' ' + (cls||'')}></div>`;
 function mapUrl(m, trip) {
   const res = v => v === '飯店' ? (trip.stayAddress || trip.stay || '') : v;
@@ -239,10 +239,9 @@ function Home() {
     return r;
   }, [q, cat, searching, data]);
   function newTrip() {
-    const s = today(), id = 't' + uid();
-    commit(d => d.trips.push({ id, title:'新的旅程', place:'', subtitle:'', stay:'', stayAddress:'', accent:'#3F7A80', fx:'none', cover:{ image:null, tone:'sea' }, budget:[], edited:true,
-      days:[0,1,2].map(i => ({ date:addDays(s, i), title:'', summary:'', weather:null, photo:null, stops:[], notes:[] })), checklist:[], sections:[] }));
-    setEdit(true); go(tripHash(id)); setTimeout(() => open('cover', { id }), 60);
+    const s = today();
+    open('cover', { draft: { id:'t' + uid(), title:'', place:'', subtitle:'', start:s, end:addDays(s, 2), stay:'', stayAddress:'', accent:'#3F7A80', fx:'none', cover:{ image:null, tone:'sea' }, budget:[], edited:true,
+      days:[0,1,2].map(i => ({ date:addDays(s, i), title:'', summary:'', weather:null, photo:null, stops:[], notes:[] })), checklist:[], sections:[] } });
   }
   const openHit = h => { pendingOpen = h.s ? { id:h.t.id, n:h.i+1, j:h.j } : null; go(dayHash(h.t.id, h.i+1)); };
   const statusText = st && (st.n ? `旅程第 ${st.n} 天` : (() => { const k = diffDays(td, st.t.start); return k === 0 ? '今天出發' : k === 1 ? '明天出發' : `${k} 天後出發`; })());
@@ -569,7 +568,8 @@ function EntrySheet({ tripId, id, date, stop }) {
     if (await confirm('刪除這則日記和裡面的照片？', '刪除')) { for (const p of added.current) { try { await J.delPhoto(p); } catch (e) {} } if (e0) await delEntry(e0); }
     else open('entry', keep);
   };
-  return html`<${Sheet} title=${e0 ? '編輯日記' : '記一筆'} onClose=${cancel} footer=${html`<${Foot} onSave=${save} onDel=${e0 ? del : null}/>`}>
+  const dirty = useDirty(f) || busy > 0;
+  return html`<${Sheet} title=${e0 ? '編輯日記' : '記一筆'} onClose=${cancel} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${e0 ? del : null}/>`}>
     <${F} label=${f.stop ? '寫在「' + f.stop + '」' : '今天的感覺'}><${Area} v=${f.text} set=${v => u('text', v)} rows="4" ph="寫點什麼…好吃的、好看的、好笑的"/><//>
     ${(f.photos.length > 0 || busy > 0) && html`<div class="jpick">
       ${f.photos.map(p => html`<div class="jpt"><${Photo} id=${p}/><button type="button" aria-label="移除這張照片" onClick=${() => rm(p)}><${Icon} n="close"/></button></div>`)}
@@ -613,14 +613,33 @@ function JBackupSheet({ tripId }) {
 }
 
 /* ── Sheet parts ── */
-function Sheet({ title, onClose, children, footer }) {
-  useEffect(() => { const k = e => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
-  return html`<div class="scrim" onClick=${e => { if (e.target === e.currentTarget) onClose(); }}>
+function Sheet({ title, onClose, children, footer, dirty, onSave }) {
+  const [ask, setAsk] = useState(false);
+  const live = useRef(); live.current = { dirty, onClose };
+  const tryClose = () => { if (live.current.dirty && onSave) setAsk(true); else live.current.onClose(); };
+  useEffect(() => { const k = e => { if (e.key === 'Escape') tryClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  return html`<div class="scrim" onClick=${e => { if (e.target === e.currentTarget) tryClose(); }}>
     <div class="sheet" role="dialog" aria-modal="true" aria-label=${title}>
-      <div class="sh-h"><h2>${title}</h2><button class="ib" aria-label="關閉" onClick=${onClose}><${Icon} n="close"/></button></div>
+      <div class="sh-h"><h2>${title}</h2><button class="ib" aria-label="關閉" onClick=${tryClose}><${Icon} n="close"/></button></div>
       <div class="sh-b">${children}</div>
-      ${footer && html`<div class="sh-f">${footer}</div>`}
+      ${ask ? html`<div class="sh-f ask"><span>還沒儲存，要儲存嗎？</span><button type="button" class="btn" onClick=${onClose}>不儲存</button><button type="button" class="btn pri" onClick=${() => { setAsk(false); onSave(); }}><${Icon} n="check"/>儲存</button></div>`
+        : footer && html`<div class="sh-f">${footer}</div>`}
     </div></div>`;
+}
+const useDirty = v => { const first = useRef(JSON.stringify(v)); return JSON.stringify(v) !== first.current; };
+function CoverPos({ cover, fx, onPos }) {
+  const ref = useRef(null), st = useRef(null);
+  const [x, y] = (cover.pos || '50% 50%').split(' ').map(parseFloat);
+  const down = e => { if (!cover.image) return; e.preventDefault(); try { ref.current.setPointerCapture(e.pointerId); } catch (err) {} st.current = { sx:e.clientX, sy:e.clientY, x, y }; };
+  const move = e => { const s0 = st.current; if (!s0) return; const r = ref.current.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(100, s0.x - (e.clientX - s0.sx) / r.width * 160));
+    const ny = Math.max(0, Math.min(100, s0.y - (e.clientY - s0.sy) / r.height * 160));
+    onPos(`${nx.toFixed(1)}% ${ny.toFixed(1)}%`); };
+  const up = () => { st.current = null; };
+  return html`<div class=${'coverprev' + (cover.image ? ' drag' : '')} ref=${ref} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
+    <${Cover} c=${cover}/><${Fx} kind=${fx} mode="hero"/>
+    ${cover.image && html`<span class="draghint"><${Icon} n="move"/>拖曳照片調整顯示位置</span>`}
+  </div>`;
 }
 const F = ({ label, help, children }) => html`<label class="fld"><span>${label}</span>${children}${help && html`<span class="help">${help}</span>`}</label>`;
 const Txt = ({ v, set, ph, type = 'text', ...r }) => html`<input type=${type} value=${v ?? ''} placeholder=${ph || ''} onInput=${e => set(e.target.value)} ...${r}/>`;
@@ -654,19 +673,27 @@ function ImagePick({ value, onChange, label }) {
 const Foot = ({ onSave, onDel, delLabel = '刪除' }) => html`${onDel && html`<button type="button" class="btn dan" onClick=${onDel}><${Icon} n="trash"/>${delLabel}</button>`}<button type="button" class="btn pri" onClick=${onSave}><${Icon} n="check"/>儲存</button>`;
 
 /* ── Sheets ── */
-function CoverSheet({ id }) {
-  const { data, updTrip, close } = useApp();
-  const t0 = data.trips.find(x => x.id === id);
+function CoverSheet({ id, draft }) {
+  const { data, updTrip, commit, close, setEdit } = useApp();
+  const t0 = draft || data.trips.find(x => x.id === id);
   const [f, setF] = useState(() => ({ title:t0.title, place:t0.place||'', subtitle:t0.subtitle||'', start:t0.start, stay:t0.stay||'', stayAddress:t0.stayAddress||'', accent:t0.accent, fx:t0.fx||'none', cover:{ ...t0.cover }, budget:clone(t0.budget) }));
   const u = (k, v) => setF(x => ({ ...x, [k]: v }));
-  const save = () => { updTrip(id, t => {
+  const dirty = useDirty(f);
+  const apply = t => {
     const delta = diffDays(t.start, f.start || t.start);
     Object.assign(t, { title:f.title.trim() || '未命名旅程', place:f.place, subtitle:f.subtitle, stay:f.stay, stayAddress:f.stayAddress, accent:f.accent, fx:f.fx, cover:f.cover, budget:f.budget.filter(b => b.label || b.value) });
     if (delta) t.days.forEach(d => { d.date = addDays(d.date, delta); });
-  }); close(); };
-  return html`<${Sheet} title="封面與旅程資訊" onClose=${close} footer=${html`<${Foot} onSave=${save}/>`}>
-    <div class="coverprev"><${Cover} c=${f.cover}/><${Fx} kind=${f.fx} mode="hero"/></div>
-    <${ImagePick} value=${f.cover.image} label="選一張封面照片" onChange=${img => u('cover', { ...f.cover, image:img })}/>
+  };
+  const save = () => {
+    if (draft) { const t = clone(draft); apply(t); commit(d => { d.trips.push(t); }); close(); setEdit(true); go(tripHash(t.id)); return; }
+    updTrip(id, apply); close();
+  };
+  return html`<${Sheet} title=${draft ? '新增旅程' : '封面與旅程資訊'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save}/>`}>
+    <${CoverPos} cover=${f.cover} fx=${f.fx} onPos=${pos => u('cover', { ...f.cover, pos })}/>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <${ImagePick} value=${f.cover.image} label="選一張封面照片" onChange=${img => u('cover', { ...f.cover, image:img, pos:'50% 50%' })}/>
+      ${f.cover.image && f.cover.pos && f.cover.pos !== '50% 50%' && html`<button type="button" class="btn" onClick=${() => u('cover', { ...f.cover, pos:'50% 50%' })}>置中</button>`}
+    </div>
     <div class="grp">沒有照片時的底色</div>
     <div class="sw tones">${TONES.map(tn => html`<button type="button" class=${'cov tone-' + tn} aria-label=${tn} aria-pressed=${f.cover.tone === tn} onClick=${() => u('cover', { ...f.cover, tone:tn })}></button>`)}</div>
     <div class="grp">飄落效果</div>
@@ -697,7 +724,8 @@ function DaySheet({ id, n }) {
     close(); if (newN !== n) setTimeout(() => go(dayHash(id, newN)), 30);
   };
   const del = async () => { if (await confirm(`刪除第 ${n} 天和裡面的 ${d0.stops.length} 個地點？`, '刪除')) { updTrip(id, x => { x.days.splice(n-1, 1); }); go(tripHash(id)); } else open('day', { id, n }); };
-  return html`<${Sheet} title=${'編輯第 ' + n + ' 天'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${t.days.length > 1 ? del : null} delLabel="刪除這天"/>`}>
+  const dirty = useDirty(f);
+  return html`<${Sheet} title=${'編輯第 ' + n + ' 天'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${t.days.length > 1 ? del : null} delLabel="刪除這天"/>`}>
     <div class="grid2"><${F} label="日期"><${Txt} type="date" v=${f.date} set=${v => u('date', v)}/><//><div></div></div>
     <${F} label="標題"><${Txt} v=${f.title} set=${v => u('title', v)} ph="例如：下鴨神社・銀閣寺"/><//>
     <${F} label="簡介"><${Area} v=${f.summary} set=${v => u('summary', v)} rows="2"/><//>
@@ -734,7 +762,8 @@ function StopSheet({ id, n, j }) {
   };
   const del = async () => { if (await confirm(`刪除「${s0.title}」？`, '刪除')) updTrip(id, x => { x.days[n-1].stops.splice(j, 1); }); else open('stop', { id, n, j }); };
   const dayOpts = Object.fromEntries(t.days.map((d, i) => [String(i+1), `第 ${i+1} 天・${fmtDot(d.date)} ${d.title}`]));
-  return html`<${Sheet} title=${isNew ? '新增地點' : '編輯地點'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${isNew ? null : del}/>`}>
+  const dirty = useDirty(f);
+  return html`<${Sheet} title=${isNew ? '新增地點' : '編輯地點'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${isNew ? null : del}/>`}>
     <div class="grid2"><${F} label="時間"><${Txt} type="time" v=${f.time} set=${v => u('time', v)}/><//><${F} label="類型"><${Sel} v=${f.type} set=${v => u('type', v)} opts=${Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v[0]]))}/><//></div>
     <${F} label="名稱"><${Txt} v=${f.title} set=${v => u('title', v)} ph="例如：三十三間堂"/><//>
     <${F} label="副標（當地名稱等）"><${Txt} v=${f.sub} set=${v => u('sub', v)} ph="蓮華王院本堂"/><//>
@@ -761,7 +790,8 @@ function CheckSheet({ id, i }) {
   const [text, setText] = useState(c0.text); const [sub, setSub] = useState(c0.sub || '');
   const save = () => { if (!text.trim()) return close(); updTrip(id, x => { if (i == null) x.checklist.push({ id:'c' + uid(), text, sub, done:false }); else Object.assign(x.checklist[i], { text, sub }); }); close(); };
   const del = () => { updTrip(id, x => { x.checklist.splice(i, 1); }); close(); };
-  return html`<${Sheet} title=${i == null ? '新增項目' : '編輯項目'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del}/>`}>
+  const dirty = useDirty([text, sub]);
+  return html`<${Sheet} title=${i == null ? '新增項目' : '編輯項目'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del}/>`}>
     <${F} label="要做的事"><${Txt} v=${text} set=${setText} ph="例如：買水族館門票"/><//>
     <${F} label="補充"><${Area} v=${sub} set=${setSub} rows="2"/><//>
   <//>`;
@@ -772,7 +802,8 @@ function SectionSheet({ id, i }) {
   const [title, setTitle] = useState(s0.title); const [items, setItems] = useState(clone(s0.items));
   const save = () => { updTrip(id, x => { const s = { title:title.trim() || '筆記', items:items.filter(r => r.title || r.text || r.meta) }; if (i == null) x.sections.push(s); else x.sections[i] = s; }); close(); };
   const del = () => { updTrip(id, x => { x.sections.splice(i, 1); }); close(); };
-  return html`<${Sheet} title=${i == null ? '新增筆記分類' : '編輯筆記'} onClose=${close} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del} delLabel="刪除分類"/>`}>
+  const dirty = useDirty([title, items]);
+  return html`<${Sheet} title=${i == null ? '新增筆記分類' : '編輯筆記'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del} delLabel="刪除分類"/>`}>
     <${F} label="分類名稱"><${Txt} v=${title} set=${setTitle} ph="例如：伴手禮"/><//>
     <${Rows} rows=${items} onChange=${setItems} addLabel="新增一條" blank=${{ title:'', text:'' }} spec=${[{ k:'title', l:'標題', w:1 }, { k:'text', l:'內容', area:1, w:1 }, { k:'meta', l:'小字（地點、價格）', w:1 }]}/>
   <//>`;

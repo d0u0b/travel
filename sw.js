@@ -1,5 +1,5 @@
 /* Offline: serve the app from cache, refresh it in the background */
-const V = 'travel-v6';
+const V = 'travel-v7';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'fx.js', 'journal.js', 'vendor/preact-htm.js', 'manifest.webmanifest', 'data/trips.json',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
