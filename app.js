@@ -77,6 +77,14 @@ function budgetIcon(l) {
   if (/購|買|禮/.test(l)) return 'bag';
   return 'coin';
 }
+const yen = v => { let n = 0; String(v || '').replace(/[¥￥]\s?([\d,]+)/g, (_, x) => { n += +x.replace(/,/g, ''); }); return n; };
+const fmtYen = n => '¥' + Math.round(n).toLocaleString('en-US');
+function dayCost(d) { let fee = 0, move = 0; d.stops.forEach(s => { if (s.backup) return; fee += +s.fee || 0; (s.legs || []).forEach(l => { move += yen(l.time); }); }); return { fee, move }; }
+function tripCost(t) {
+  let fee = 0, move = 0; t.days.forEach(d => { const c = dayCost(d); fee += c.fee; move += c.move; });
+  const extra = (t.budget || []).filter(b => b.label || b.value).map(b => ({ ...b, n: yen(b.value) }));
+  return { fee, move, extra, total: fee + move + extra.reduce((a, b) => a + b.n, 0) };
+}
 const searchUrl = q => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q);
 const Ctx = createContext(null);
 const useApp = () => useContext(Ctx);
@@ -275,6 +283,7 @@ function Trip({ id }) {
   const { data, edit, setEdit, open, updTrip, journal } = useApp();
   const t = data.trips.find(x => x.id === id);
   const tripEnts = journal.filter(e => e.tripId === id).sort(byTime);
+  const cost = t ? tripCost(t) : null;
   const [tab, setTab] = useState(() => { try { return sessionStorage.getItem('tab:' + id) || 'plan'; } catch (e) { return 'plan'; } });
   useEffect(() => { try { sessionStorage.setItem('tab:' + id, tab); } catch (e) {} }, [tab]);
   if (!t) return html`<${NotFound}/>`;
@@ -303,7 +312,12 @@ function Trip({ id }) {
           ${t.stay && html`<span><${Icon} n="bed"/>${t.stay}</span>`}
         </div>
       </section>
-      ${t.budget.length > 0 && tab === 'plan' && html`<div class="budget">${t.budget.map(b => html`<div><${Icon} n=${budgetIcon(b.label)}/><b>${b.value}</b><span>${b.label}</span></div>`)}</div>`}
+      ${tab === 'plan' && cost.total > 0 && html`<div class="budget">
+        ${cost.fee > 0 && html`<div><${Icon} n="ticket"/><b>${fmtYen(cost.fee)}</b><span>門票</span></div>`}
+        ${cost.move > 0 && html`<div><${Icon} n="train"/><b>≈${fmtYen(cost.move)}</b><span>交通</span></div>`}
+        ${cost.extra.map(b => html`<div><${Icon} n=${budgetIcon(b.label)}/><b>${b.value}</b><span>${b.label}</span></div>`)}
+        <div><${Icon} n="wallet"/><b>≈${fmtYen(cost.total)}</b><span>合計・每人・不含餐飲</span></div>
+      </div>`}
       <div class="seg" role="tablist">
         <button role="tab" aria-selected=${tab === 'plan'} onClick=${() => setTab('plan')}><${Icon} n="cal"/>行程</button>
         <button role="tab" aria-selected=${tab === 'journal'} onClick=${() => setTab('journal')}><${Icon} n="cam"/>日記</button>
@@ -340,7 +354,7 @@ function DayCard({ t, d, i }) {
 
 /* ── Day ── */
 function Day({ id, n }) {
-  const { data, edit, setEdit, open, journal } = useApp();
+  const { data, edit, setEdit, open, journal, updTrip } = useApp();
   const t = data.trips.find(x => x.id === id);
   const [opened, setOpened] = useState(() => new Set());
   useEffect(() => {
@@ -356,6 +370,8 @@ function Day({ id, n }) {
   const titles = new Set(d.stops.map(s => s.title));
   const loose = dayEnts.filter(e => !e.stop || !titles.has(e.stop));
   const addEntry = stop => open('entry', { tripId:id, date:d.date, stop });
+  const dc = dayCost(d);
+  const rem = t.checklist.map((c, i) => ({ ...c, i })).filter(c => c.day === d.date);
   const toggle = j => setOpened(s => { const x = new Set(s); x.has(j) ? x.delete(j) : x.add(j); return x; });
   return html`<div class="th" style=${{ '--accent': t.accent }}>
     <${Fx} kind=${t.fx} mode="bg"/>
@@ -373,9 +389,13 @@ function Day({ id, n }) {
           <h2>${d.title || '第 ' + n + ' 天'}</h2>
           <p>${d.summary}</p>
         </div>
+        ${(dc.fee > 0 || dc.move > 0) && html`<div class="dcost">${dc.fee > 0 && html`<span><${Icon} n="ticket"/>門票 ${fmtYen(dc.fee)}</span>`}${dc.move > 0 && html`<span><${Icon} n="train"/>交通 ≈${fmtYen(dc.move)}</span>`}</div>`}
         ${d.weather && html`<div class="wx"><${Icon} n=${d.weather.icon}/><div>${d.weather.text || WX[d.weather.icon]}${d.weather.pop != null && d.weather.pop !== '' && html`<span>・降雨 ${d.weather.pop}%</span>`}</div><b>${d.weather.hi}° / ${d.weather.lo}°</b></div>`}
         ${edit && html`<div style="padding:0 18px 16px"><button class="btn wide" onClick=${() => open('day', { id, n })}><${Icon} n="pencil"/>編輯這一天</button></div>`}
       </section>
+      ${rem.length > 0 && html`<section class="remind"><h3><${Icon} n="alert"/>今天要記得</h3><ul>${rem.map(c => html`<li class=${c.done ? 'done' : ''}>
+        <input type="checkbox" class="cb" id=${'rm-' + c.i} checked=${!!c.done} onChange=${e => updTrip(id, x => { x.checklist[c.i].done = e.target.checked; }, true)}/>
+        <label for=${'rm-' + c.i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label></li>`)}</ul></section>`}
       <ol class="stops">
         ${d.stops.map((s, j) => html`<${Stop} t=${t} s=${s} j=${j} open=${opened.has(j)} onToggle=${() => toggle(j)} onEdit=${() => open('stop', { id, n, j })} edit=${edit} ents=${dayEnts.filter(e => e.stop === s.title)} onAdd=${() => addEntry(s.title)}/>`)}
       </ol>
@@ -443,7 +463,7 @@ function Checklist({ t }) {
     ${t.checklist.length > 0 && html`<div class="prog"><span>${done} / ${t.checklist.length}</span><i style=${{ '--p': (100 * done / t.checklist.length) + '%' }}></i></div>`}
     ${t.checklist.length > 0 && html`<ul class="checks">${t.checklist.map((c, i) => html`<li class=${c.done ? 'done' : ''}>
       <input type="checkbox" class="cb" id=${'ck-' + i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[i].done = e.target.checked; }, true)}/>
-      <label for=${'ck-' + i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
+      <label for=${'ck-' + i}>${c.day && html`<em class="cday">${fmtDot(c.day)} 當天提醒</em>`}<span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
       ${edit && html`<button class="sedit" onClick=${() => open('check', { id:t.id, i })}><${Icon} n="pencil"/>編輯</button>`}
     </li>`)}</ul>`}
     ${!t.checklist.length && html`<p class="empty">還沒有待辦事項</p>`}
@@ -707,8 +727,9 @@ function CoverSheet({ id, draft }) {
     <${F} label="一句話介紹"><${Txt} v=${f.subtitle} set=${v => u('subtitle', v)}/><//>
     <${F} label="住宿（顯示用）"><${Txt} v=${f.stay} set=${v => u('stay', v)} ph="飯店名稱・離車站幾分鐘"/><//>
     <${F} label="住宿地址" help="導航的起點或終點填「飯店」就會用這個地址"><${Txt} v=${f.stayAddress} set=${v => u('stayAddress', v)}/><//>
-    <div class="grp">預算</div>
-    <${Rows} rows=${f.budget} onChange=${v => u('budget', v)} addLabel="新增一項" blank=${{ label:'', value:'' }} spec=${[{ k:'label', l:'項目', ph:'門票' }, { k:'value', l:'金額', ph:'¥7,300' }]}/>
+    <div class="grp">其他費用</div>
+    <p class="muted">門票和交通會從行程自動加總（每人，不算備案）。行程裡沒有的費用，例如機票、住宿，可以加在這裡，一起算進合計。</p>
+    <${Rows} rows=${f.budget} onChange=${v => u('budget', v)} addLabel="新增一項" blank=${{ label:'', value:'' }} spec=${[{ k:'label', l:'項目', ph:'機票' }, { k:'value', l:'金額（每人）', ph:'¥12,000' }]}/>
   <//>`;
 }
 function DaySheet({ id, n }) {
@@ -753,6 +774,8 @@ function StopSheet({ id, n, j }) {
     s.info = infoTxt.split('\n').map(x => x.trim()).filter(Boolean);
     for (const k of ['tags','legs','maps','eats','links','info']) { s[k] = (s[k]||[]).filter(r => typeof r === 'string' ? r : Object.values(r).some(v => v && v !== r.k && v !== r.mode)); if (!s[k].length) delete s[k]; }
     if (!s.extra) delete s.extra;
+    if (!s.fee) delete s.fee; else s.fee = +s.fee;
+    if (!s.backup) delete s.backup;
     updTrip(id, x => {
       if (!isNew) x.days[n-1].stops.splice(j, 1);
       const target = x.days[(+day || n) - 1];
@@ -770,6 +793,8 @@ function StopSheet({ id, n, j }) {
     <${F} label="說明"><${Area} v=${f.desc} set=${v => u('desc', v)} rows="4"/><//>
     <${F} label="小提醒" help="展開後才會看到的補充"><${Area} v=${f.extra} set=${v => u('extra', v)} rows="2"/><//>
     <${F} label="排在哪一天"><${Sel} v=${String(f.day)} set=${v => u('day', +v)} opts=${dayOpts}/><//>
+    <div class="grid2"><${F} label="門票（每人，日圓）" help="會自動加進預算"><${Txt} type="number" inputmode="numeric" v=${f.fee ?? ''} set=${v => u('fee', v === '' ? '' : +v)} ph="0"/><//>
+      <label class="fld chk"><span>備案</span><span class="chkrow"><input type="checkbox" class="cb" checked=${!!f.backup} onChange=${e => u('backup', e.target.checked)}/>不計入預算</span></label></div>
     <div class="grp">標籤</div>
     <${Rows} rows=${f.tags} onChange=${v => u('tags', v)} addLabel="新增標籤" blank=${{ k:'price', t:'' }} spec=${[{ k:'k', l:'種類', opts:Object.fromEntries(Object.entries(TAGS).map(([k, v]) => [k, v[0]])) }, { k:'t', l:'文字', ph:'¥600' }]}/>
     <div class="grp">交通</div>
@@ -787,13 +812,15 @@ function StopSheet({ id, n, j }) {
 function CheckSheet({ id, i }) {
   const { data, updTrip, close } = useApp();
   const t = data.trips.find(x => x.id === id), c0 = i == null ? { text:'', sub:'' } : t.checklist[i];
-  const [text, setText] = useState(c0.text); const [sub, setSub] = useState(c0.sub || '');
-  const save = () => { if (!text.trim()) return close(); updTrip(id, x => { if (i == null) x.checklist.push({ id:'c' + uid(), text, sub, done:false }); else Object.assign(x.checklist[i], { text, sub }); }); close(); };
+  const [text, setText] = useState(c0.text); const [sub, setSub] = useState(c0.sub || ''); const [day, setDay] = useState(c0.day || '');
+  const save = () => { if (!text.trim()) return close(); updTrip(id, x => { if (i == null) x.checklist.push({ id:'c' + uid(), text, sub, day: day || undefined, done:false }); else { Object.assign(x.checklist[i], { text, sub }); if (day) x.checklist[i].day = day; else delete x.checklist[i].day; } }); close(); };
+  const dayOpts = { '':'不用，出發前做就好', ...Object.fromEntries(t.days.map((d, k) => [d.date, `第 ${k+1} 天・${fmtDot(d.date)} ${d.title}`])) };
   const del = () => { updTrip(id, x => { x.checklist.splice(i, 1); }); close(); };
-  const dirty = useDirty([text, sub]);
+  const dirty = useDirty([text, sub, day]);
   return html`<${Sheet} title=${i == null ? '新增項目' : '編輯項目'} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${i == null ? null : del}/>`}>
     <${F} label="要做的事"><${Txt} v=${text} set=${setText} ph="例如：買水族館門票"/><//>
     <${F} label="補充"><${Area} v=${sub} set=${setSub} rows="2"/><//>
+    <${F} label="哪天提醒" help="選了日期，那天的頁面最上面會出現「今天要記得」"><${Sel} v=${day} set=${setDay} opts=${dayOpts}/><//>
   <//>`;
 }
 function SectionSheet({ id, i }) {

@@ -421,3 +421,22 @@ button.pic{cursor:zoom-in}
 .sw input[type=color]::-webkit-color-swatch-wrapper{padding:0}
 .sw input[type=color]::-webkit-color-swatch{border:0;border-radius:50%}
 .sw input[type=color]::-moz-color-swatch{border:0;border-radius:50%}
+
+/* Day cost and reminders */
+.dcost{display:flex;flex-wrap:wrap;gap:6px 16px;margin:-6px 22px 16px;font-size:13px;color:var(--mut)}
+.dcost span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.dcost svg{width:15px;height:15px;color:var(--acc-ink)}
+.remind{background:var(--card);border-radius:10px;box-shadow:var(--sh);margin-top:18px;padding:16px 16px 8px 18px;border-left:3px solid var(--accent)}
+.remind h3{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:15px;font-weight:700;letter-spacing:.05em}
+.remind h3 svg{width:18px;height:18px;color:var(--acc-ink)}
+.remind ul{list-style:none;margin:0;padding:0}
+.remind li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.remind li:first-child{border-top:0}
+.remind label{flex:1;font-size:14.5px;line-height:1.6;cursor:pointer}
+.remind label small{display:block;color:var(--mut);font-size:12.5px}
+.remind li.done label > span{color:var(--mut);text-decoration:line-through;text-decoration-color:var(--line)}
+.cday{display:block;font-style:normal;font-size:11.5px;color:var(--acc-ink);letter-spacing:.04em}
+.fld.chk .chkrow{display:flex;align-items:center;gap:10px;min-height:46px;font-size:15px}
+.fld input.cb{width:22px;height:22px;min-height:0;padding:0;border:1.5px solid var(--mut);border-radius:6px;background:transparent}
+.fld input.cb:checked{background:var(--accent);border-color:var(--accent)}
+.fld.chk .chkrow{cursor:pointer}
