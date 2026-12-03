@@ -357,6 +357,7 @@ function Day({ id, n }) {
   const { data, edit, setEdit, open, journal, updTrip } = useApp();
   const t = data.trips.find(x => x.id === id);
   const [opened, setOpened] = useState(() => new Set());
+  const [dtab, setDtab] = useState('plan');
   useEffect(() => {
     if (pendingOpen && pendingOpen.id === id && pendingOpen.n === n) {
       const j = pendingOpen.j; pendingOpen = null; setOpened(new Set([j]));
@@ -367,8 +368,6 @@ function Day({ id, n }) {
   const d = t.days[n-1], dt = pd(d.date), we = dt.getDay() === 0 || dt.getDay() === 6;
   const prev = t.days[n-2], next = t.days[n];
   const dayEnts = journal.filter(e => e.tripId === id && e.date === d.date).sort(byTime);
-  const titles = new Set(d.stops.map(s => s.title));
-  const loose = dayEnts.filter(e => !e.stop || !titles.has(e.stop));
   const addEntry = stop => open('entry', { tripId:id, date:d.date, stop });
   const dc = dayCost(d);
   const rem = t.checklist.map((c, i) => ({ ...c, i })).filter(c => c.day === d.date);
@@ -396,18 +395,25 @@ function Day({ id, n }) {
       ${rem.length > 0 && html`<section class="remind"><h3><${Icon} n="alert"/>今天要記得</h3><ul>${rem.map(c => html`<li class=${c.done ? 'done' : ''}>
         <input type="checkbox" class="cb" id=${'rm-' + c.i} checked=${!!c.done} onChange=${e => updTrip(id, x => { x.checklist[c.i].done = e.target.checked; }, true)}/>
         <label for=${'rm-' + c.i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label></li>`)}</ul></section>`}
+      <div class="seg dseg" role="tablist">
+        <button role="tab" aria-selected=${dtab === 'plan'} onClick=${() => setDtab('plan')}><${Icon} n="cal"/>行程</button>
+        <button role="tab" aria-selected=${dtab === 'journal'} onClick=${() => setDtab('journal')}><${Icon} n="cam"/>日記 ${dayEnts.length > 0 && html`<small>${dayEnts.length}</small>`}</button>
+      </div>
+      <div class="tabpane" key=${dtab}>
+      ${dtab === 'plan' && html`<div>
       <ol class="stops">
         ${d.stops.map((s, j) => html`<${Stop} t=${t} s=${s} j=${j} open=${opened.has(j)} onToggle=${() => toggle(j)} onEdit=${() => open('stop', { id, n, j })} edit=${edit} ents=${dayEnts.filter(e => e.stop === s.title)} onAdd=${() => addEntry(s.title)}/>`)}
       </ol>
       ${!d.stops.length && html`<p class="empty">這天還沒有安排${edit ? '' : '，按右下角 ✎ 開始編輯'}</p>`}
       ${edit && html`<button class="addstop" onClick=${() => open('stop', { id, n, j:null })}><${Icon} n="plus"/>新增地點</button>`}
       ${d.notes.map(x => html`<div class="dnote"><b>${x.title}</b>${x.text}</div>`)}
-      <section class="jday">
-        <h3><${Icon} n="cam"/>今天的日記${dayEnts.length > 0 && html`<small>${dayEnts.length} 則</small>`}</h3>
-        ${loose.map(e => html`<${Entry} e=${e} t=${t}/>`)}
-        ${dayEnts.length > loose.length && html`<p class="muted">另外 ${dayEnts.length - loose.length} 則記在上面的地點裡。</p>`}
+      </div>`}
+      ${dtab === 'journal' && html`<section class="jday">
+        ${!dayEnts.length && html`<p class="empty">今天還沒有日記。<br/>按右下角「記一筆」寫下感覺，或在行程裡點開地點記在那個景點。</p>`}
+        ${dayEnts.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}
         <button class="addrow" onClick=${() => addEntry(null)}><${Icon} n="plus"/>記一筆今天的感覺</button>
-      </section>
+      </section>`}
+      </div>
       <nav class="daynav">
         ${prev ? html`<a href=${'#' + dayHash(id, n-1)}>← 前一天<b>${prev.title || fmtDot(prev.date)}</b></a>` : html`<a href=${'#' + tripHash(id)}>← 回到旅程<b>${t.title}</b></a>`}
         ${next ? html`<a class="nx" href=${'#' + dayHash(id, n+1)}>下一天 →<b>${next.title || fmtDot(next.date)}</b></a>` : html`<a class="nx" href=${'#' + tripHash(id)}>旅程總覽 →<b>${t.title}</b></a>`}
@@ -415,7 +421,7 @@ function Day({ id, n }) {
     </main>
     <div class="fabs">
       <button class=${'fab' + (edit ? ' on' : '')} aria-label=${edit ? '完成編輯' : '編輯'} aria-pressed=${edit} onClick=${() => setEdit(!edit)}><${Icon} n=${edit ? 'check' : 'pencil'}/></button>
-      <button class="fab" aria-label="記一筆" onClick=${() => addEntry(null)}><${Icon} n="cam"/></button>
+      <button class="fab ext" onClick=${() => addEntry(null)}><${Icon} n="cam"/><span>記一筆</span></button>
     </div>
   </div>`;
 }
@@ -458,16 +464,34 @@ function Stop({ t, s, j, open, onToggle, onEdit, edit, ents, onAdd }) {
 /* ── Checklist & notes ── */
 function Checklist({ t }) {
   const { edit, updTrip, open } = useApp();
-  const done = t.checklist.filter(c => c.done).length;
+  const items = t.checklist.map((c, i) => ({ ...c, i }));
+  const pre = items.filter(c => !c.day);
+  const dated = items.filter(c => c.day).sort((a, b) => a.day.localeCompare(b.day) || a.i - b.i);
+  const days = [...new Set(dated.map(c => c.day))];
+  const done = items.filter(c => c.done).length;
+  const td = today(), defDay = t.start <= td && td <= t.end ? td : t.start;
+  const swap = (a, b) => updTrip(t.id, x => { const k = x.checklist[a.i]; x.checklist[a.i] = x.checklist[b.i]; x.checklist[b.i] = k; });
+  const row = (c, list, k) => html`<li class=${c.done ? 'done' : ''}>
+    <input type="checkbox" class="cb" id=${'ck-' + c.i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[c.i].done = e.target.checked; }, true)}/>
+    <label for=${'ck-' + c.i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
+    ${edit && html`<div class="ckb">
+      <button class="ib sm" aria-label="往上移" disabled=${!list[k-1]} onClick=${() => swap(c, list[k-1])}><${Icon} n="up"/></button>
+      <button class="ib sm" aria-label="往下移" disabled=${!list[k+1]} onClick=${() => swap(c, list[k+1])}><${Icon} n="down"/></button>
+      <button class="ib sm" aria-label="編輯" onClick=${() => open('check', { id:t.id, i:c.i })}><${Icon} n="pencil"/></button>
+    </div>`}
+  </li>`;
   return html`<div>
-    ${t.checklist.length > 0 && html`<div class="prog"><span>${done} / ${t.checklist.length}</span><i style=${{ '--p': (100 * done / t.checklist.length) + '%' }}></i></div>`}
-    ${t.checklist.length > 0 && html`<ul class="checks">${t.checklist.map((c, i) => html`<li class=${c.done ? 'done' : ''}>
-      <input type="checkbox" class="cb" id=${'ck-' + i} checked=${!!c.done} onChange=${e => updTrip(t.id, x => { x.checklist[i].done = e.target.checked; }, true)}/>
-      <label for=${'ck-' + i}>${c.day && html`<em class="cday">${fmtDot(c.day)} 當天提醒</em>`}<span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label>
-      ${edit && html`<button class="sedit" onClick=${() => open('check', { id:t.id, i })}><${Icon} n="pencil"/>編輯</button>`}
-    </li>`)}</ul>`}
-    ${!t.checklist.length && html`<p class="empty">還沒有待辦事項</p>`}
-    ${edit && html`<button class="addrow" onClick=${() => open('check', { id:t.id, i:null })}><${Icon} n="plus"/>新增項目</button>`}
+    ${items.length > 0 && html`<div class="prog"><span>${done} / ${items.length}</span><i style=${{ '--p': (100 * done / items.length) + '%' }}></i></div>`}
+    <h3 class="ckh"><${Icon} n="list"/>出發前</h3>
+    ${pre.length > 0 ? html`<ul class="checks">${pre.map((c, k) => row(c, pre, k))}</ul>` : html`<p class="muted ckempty">還沒有要準備的事</p>`}
+    <button class="addrow" onClick=${() => open('check', { id:t.id, i:null, day:'' })}><${Icon} n="plus"/>新增要準備的事</button>
+    <h3 class="ckh"><${Icon} n="alert"/>旅途中・當天提醒</h3>
+    ${days.map(dd => { const list = dated.filter(c => c.day === dd), dt = pd(dd), k0 = t.days.findIndex(x => x.date === dd);
+      return html`<div class="ckday"><a href=${k0 >= 0 ? '#' + dayHash(t.id, k0 + 1) : null}><b>${fmtDot(dd)}</b><span>${WD[dt.getDay()]}</span>${k0 >= 0 && html`<em>${t.days[k0].title}</em>`}</a></div>
+        <ul class="checks">${list.map((c, k) => row(c, list, k))}</ul>`; })}
+    ${!dated.length && html`<p class="muted ckempty">設定了日期的項目，到那天會出現在當天頁面最上面</p>`}
+    <button class="addrow" onClick=${() => open('check', { id:t.id, i:null, day:defDay })}><${Icon} n="plus"/>新增當天提醒</button>
+    ${edit && html`<p class="muted ckempty">用 ↑ ↓ 調整順序；要換到別天，點鉛筆改日期。</p>`}
   </div>`;
 }
 function Notes({ t }) {
@@ -809,9 +833,9 @@ function StopSheet({ id, n, j }) {
     <${Rows} rows=${f.links} onChange=${v => u('links', v)} addLabel="新增連結" blank=${{ label:'', url:'' }} spec=${[{ k:'label', l:'連結文字' }, { k:'url', l:'網址', ph:'https://' }]}/>
   <//>`;
 }
-function CheckSheet({ id, i }) {
+function CheckSheet({ id, i, day: day0 }) {
   const { data, updTrip, close } = useApp();
-  const t = data.trips.find(x => x.id === id), c0 = i == null ? { text:'', sub:'' } : t.checklist[i];
+  const t = data.trips.find(x => x.id === id), c0 = i == null ? { text:'', sub:'', day: day0 || '' } : t.checklist[i];
   const [text, setText] = useState(c0.text); const [sub, setSub] = useState(c0.sub || ''); const [day, setDay] = useState(c0.day || '');
   const save = () => { if (!text.trim()) return close(); updTrip(id, x => { if (i == null) x.checklist.push({ id:'c' + uid(), text, sub, day: day || undefined, done:false }); else { Object.assign(x.checklist[i], { text, sub }); if (day) x.checklist[i].day = day; else delete x.checklist[i].day; } }); close(); };
   const dayOpts = { '':'不用，出發前做就好', ...Object.fromEntries(t.days.map((d, k) => [d.date, `第 ${k+1} 天・${fmtDot(d.date)} ${d.title}`])) };
