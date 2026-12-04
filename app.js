@@ -109,6 +109,7 @@ function mapUrl(m, trip) {
   const p = new URLSearchParams({ api:'1' });
   if (m.from) p.set('origin', res(m.from));
   p.set('destination', res(m.to)); p.set('travelmode', m.mode || 'transit');
+  if (m.via) p.set('waypoints', m.via);
   return 'https://www.google.com/maps/dir/?' + p.toString();
 }
 async function fileToImage(file, max = 1400, q = .8) {
