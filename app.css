@@ -480,3 +480,6 @@ button.pic{cursor:zoom-in}
 .jhint svg{width:15px;height:15px}
 .jtime{height:40px;font-size:14px;padding:0 14px}
 @media (max-width:380px){.moods button small{font-size:10px}.moods button span{font-size:21px}}
+.dcol span.tdy,.dcol.we span.tdy{color:#fff;letter-spacing:.14em}
+:root[data-theme=dark] .dcol span.tdy{color:#161616}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .dcol span.tdy{color:#161616}}
