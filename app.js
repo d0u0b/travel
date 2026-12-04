@@ -172,7 +172,7 @@ function App() {
   }, []);
   useEffect(() => {
     const local = store.load();
-    fetch('data/trips.json').then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
+    fetch('data/trips.json', { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
       seed.current = s;
       let d = local && Array.isArray(local.trips) ? local : null;
       if (!d) d = s ? clone(s) : { version:1, trips:[] };
@@ -383,6 +383,7 @@ function Day({ id, n }) {
     </header>
     <main class="wrap">
       ${edit && html`<div class="editbar"><${Icon} n="pencil"/>編輯模式：點地點旁的「編輯」修改內容</div>`}
+      ${t.newer && html`<${NewerBar} t=${t}/>`}
       <section class="dhero">
         ${d.photo && html`<div class="ph" style=${{ backgroundImage:`url("${d.photo}")` }}><${Fx} kind=${t.fx} mode="hero"/></div>`}
         <div class="in">
@@ -960,6 +961,14 @@ function ImportSheet() {
 function Settings() {
   const { data, close, open, prefs, setPrefs, confirm, commit, seed, flash } = useApp();
   let size = 0; try { size = (localStorage.getItem(KEY) || '').length; } catch (e) {}
+  const hardUpdate = async () => {
+    flash('更新中…');
+    try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
+    try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); } catch (e) {}
+    try { const s = await fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.json());
+      commit(d => { d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); return st && (st.rev || 1) > (t.rev || 1) ? carryChecks(clone(st), t) : t; }); }); } catch (e) {}
+    setTimeout(() => location.replace(location.pathname + '?v=' + Date.now() + location.hash), 400);
+  };
   const reset = async () => { if (!(await confirm('把所有旅程換回內建的原始資料？你在這台手機上的修改都會不見。', '重設'))) return open('settings');
     if (!seed.current) return flash('讀不到原始資料');
     commit(d => { d.trips = clone(seed.current.trips); d.deleted = []; }); flash('已重設'); go(''); };
@@ -970,6 +979,7 @@ function Settings() {
     <div class="menu">
       <button onClick=${() => open('export', {})}><${Icon} n="save"/>匯出全部旅程</button>
       <button onClick=${() => open('import')}><${Icon} n="load"/>匯入旅程</button>
+      <button onClick=${hardUpdate}><${Icon} n="load"/>更新到最新版</button>
       <button class="dan" onClick=${reset}><${Icon} n="trash"/>重設為原始資料</button>
     </div>
     <p class="muted">資料存在這支手機的瀏覽器裡（約 ${Math.round(size / 1024)} KB），不會自動同步到其他裝置；換手機前先匯出。${data.trips.length} 趟旅程。</p>
