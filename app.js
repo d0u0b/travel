@@ -56,9 +56,21 @@ const tripHash = id => 't-' + id;
 const dayHash = (id, n) => `d-${id}--${n}`;
 
 /* ── Helpers ── */
-function carryChecks(fresh, old) {
+/* When a newer built-in version replaces a saved trip, keep what belongs to this phone:
+   cover, colour, falling effect, day photos, ticks, checklist items you added, extra costs */
+function carryLocal(fresh, old) {
+  if (!old) return fresh;
+  if (old.cover) fresh.cover = old.cover;
+  if (old.accent) fresh.accent = old.accent;
+  if (old.fx !== undefined) fresh.fx = old.fx;
+  if ((old.budget || []).length) fresh.budget = old.budget;
+  const photos = new Map((old.days || []).filter(d => d.photo).map(d => [d.date, d.photo]));
+  (fresh.days || []).forEach(d => { if (!d.photo && photos.has(d.date)) d.photo = photos.get(d.date); });
   const done = new Map((old.checklist || []).map(c => [c.id, c.done]));
-  fresh.checklist = (fresh.checklist || []).map(c => done.has(c.id) ? { ...c, done: done.get(c.id) } : c);
+  const ids = new Set((fresh.checklist || []).map(c => c.id));
+  fresh.checklist = (fresh.checklist || []).map(c => done.has(c.id) ? { ...c, done: done.get(c.id) } : c)
+    .concat((old.checklist || []).filter(c => !ids.has(c.id) && !/^[cr]\d+$/.test(c.id)));
+  delete fresh.newer; delete fresh.edited;
   return fresh;
 }
 function Fx({ kind, mode }) {
@@ -174,15 +186,20 @@ function App() {
     const local = store.load();
     fetch('data/trips.json', { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
       seed.current = s;
-      let d = local && Array.isArray(local.trips) ? local : null;
+      let d = local && Array.isArray(local.trips) ? local : null; const updatedNames = [];
       if (!d) d = s ? clone(s) : { version:1, trips:[] };
       else if (s) { const del = new Set(d.deleted || []), have = new Set(d.trips.map(t => t.id)); s.trips.forEach(t => { if (!have.has(t.id) && !del.has(t.id)) d.trips.push(clone(t)); });
         d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); if (!st) return t;
           if (t.fx === undefined && st.fx) t.fx = st.fx;
           if ((st.rev || 1) <= (t.rev || 1)) return t;
           if (t.edited) { t.newer = st.rev || 1; return t; }
-          return carryChecks(clone(st), t); }); }
+          updatedNames.push(st.title); return carryLocal(clone(st), t); }); }
       d.trips.forEach(normTrip); setData(d);
+      const pending = d.trips.filter(t => t.newer).map(t => t.id);
+      setTimeout(() => {
+        if (pending.length) open('newer', { ids: pending });
+        else if (updatedNames.length) flash('行程已更新：' + updatedNames.join('、'));
+      }, Math.max(400, 2900 - performance.now()));
     });
   }, []);
   useEffect(() => { if (!data) return; const t = setTimeout(() => { if (!store.save(data)) flash('儲存空間不足，照片請換小一點或少放幾張'); }, 250); return () => clearTimeout(t); }, [data]);
@@ -269,6 +286,8 @@ function Home() {
           ${hits.st.length > 0 && html`<h3>${cat === 'all' ? '行程' : CATS[cat][0]}・${hits.st.length}</h3>${hits.st.slice(0, 80).map(h => html`<button class="res" onClick=${() => openHit(h)}><span class="rt">${h.s ? h.s.time || '—' : pd(h.d.date).getDate()}<small>${h.s ? fmtDot(h.d.date) : MON[pd(h.d.date).getMonth()]}</small></span><div><b>${h.s ? h.s.title : h.d.title}</b><span>${h.t.title}・第 ${h.i+1} 天${h.s && h.d.title ? '・' + h.d.title : ''}</span></div></button>`)}`}
         </div>`
       : html`
+        ${data.trips.some(t => t.newer) && html`<button class="status upd" onClick=${() => open('newer', { ids: data.trips.filter(t => t.newer).map(t => t.id) })}>
+          <${Icon} n="load"/><div><b>行程有更新</b><span>點這裡更新，封面和日記都會保留</span></div><${Icon} n="next" cls="go"/></button>`}
         ${st && html`<a class="status" href=${'#' + (st.n ? dayHash(st.t.id, st.n) : tripHash(st.t.id))}>
           <${Icon} n=${st.wx ? st.wx.icon : 'plane'}/><div><b>${statusText}</b><span>${st.t.title}</span></div><${Icon} n="next" cls="go"/></a>`}
         ${upcoming.length > 0 && html`<h2 class="gh">即將出發</h2>${upcoming.map(t => html`<${TripCard} t=${t}/>`)}`}
@@ -506,12 +525,25 @@ function Notes({ t }) {
     ${edit && html`<button class="addrow" onClick=${() => open('section', { id:t.id, i:null })}><${Icon} n="plus"/>新增分類</button>`}
   </div>`;
 }
+function NewerSheet({ ids }) {
+  const { data, seed, commit, close, flash } = useApp();
+  const trips = data.trips.filter(t => ids.includes(t.id) && t.newer);
+  const take = () => {
+    commit(d => { d.trips = d.trips.map(t => { const st = ids.includes(t.id) && seed.current && seed.current.trips.find(x => x.id === t.id); return st ? carryLocal(clone(st), t) : t; }); });
+    close(); flash('已更新到最新行程');
+  };
+  const later = () => { close(); };
+  return html`<${Sheet} title="行程有更新" onClose=${later} footer=${html`<button type="button" class="btn" onClick=${later}>先不要</button><button type="button" class="btn pri" onClick=${take}><${Icon} n="load"/>更新</button>`}>
+    <p style="margin:0 0 10px;line-height:1.8">${trips.map(t => t.title).join('、') || '這趟旅程'} 有新的版本。</p>
+    <p class="muted">會保留：封面、主題色、飄落效果、清單打勾和你自己加的項目、日記和照片。<br/>會換成新版：每天的行程內容。你在手機上改過的地點會被新版取代。</p>
+  <//>`;
+}
 function NewerBar({ t }) {
   const { seed, commit, flash, confirm } = useApp();
   const take = async () => {
     if (!(await confirm('換成新版行程？你在這支手機上改過的內容會被新版取代（清單打勾會保留）。', '換成新版'))) return;
     const st = seed.current && seed.current.trips.find(x => x.id === t.id); if (!st) return;
-    commit(d => { const k = d.trips.findIndex(x => x.id === t.id); d.trips[k] = carryChecks(clone(st), d.trips[k]); }); flash('已換成新版');
+    commit(d => { const k = d.trips.findIndex(x => x.id === t.id); d.trips[k] = carryLocal(clone(st), d.trips[k]); }); flash('已換成新版');
   };
   const keep = () => commit(d => { const x = d.trips.find(y => y.id === t.id); x.rev = x.newer; delete x.newer; });
   return html`<div class="newer"><${Icon} n="load"/><span>這趟旅程有更新的版本</span><button class="sedit" onClick=${take}>換成新版</button><button class="sedit" onClick=${keep}>保留我的</button></div>`;
@@ -966,7 +998,7 @@ function Settings() {
     try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
     try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); } catch (e) {}
     try { const s = await fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.json());
-      commit(d => { d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); return st && (st.rev || 1) > (t.rev || 1) ? carryChecks(clone(st), t) : t; }); }); } catch (e) {}
+      commit(d => { d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); return st && (st.rev || 1) > (t.rev || 1) ? carryLocal(clone(st), t) : t; }); }); } catch (e) {}
     setTimeout(() => location.replace(location.pathname + '?v=' + Date.now() + location.hash), 400);
   };
   const reset = async () => { if (!(await confirm('把所有旅程換回內建的原始資料？你在這台手機上的修改都會不見。', '重設'))) return open('settings');
@@ -992,7 +1024,7 @@ function ConfirmSheet({ msg, ok, res }) {
   return html`<${Sheet} title="確認" onClose=${() => done(false)} footer=${html`<button class="btn" onClick=${() => done(false)}>取消</button><button class="btn pri" style="background:#B3412F;border-color:#B3412F" onClick=${() => done(true)}>${ok}</button>`}>
     <p style="margin:4px 0 8px;line-height:1.75">${msg}</p><//>`;
 }
-const SHEETS = { daynote:DayNoteSheet, entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
+const SHEETS = { newer:NewerSheet, daynote:DayNoteSheet, entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
 
 render(html`<${App}/>`, document.getElementById('app'));
 

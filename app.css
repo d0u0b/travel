@@ -483,3 +483,6 @@ button.pic{cursor:zoom-in}
 .dcol span.tdy,.dcol.we span.tdy{color:#fff;letter-spacing:.14em}
 :root[data-theme=dark] .dcol span.tdy{color:#161616}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]) .dcol span.tdy{color:#161616}}
+
+.status.upd{width:100%;text-align:left;cursor:pointer;font:inherit;color:inherit;background:var(--card);border:1.5px solid #C9734A}
+.status.upd svg{color:#C9734A}
