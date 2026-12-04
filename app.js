@@ -1,6 +1,6 @@
 import { html, render, useState, useEffect, useRef, useMemo, useContext, createContext } from './vendor/preact-htm.js';
 import { startFx, FX } from './fx.js';
-import { J, jid, makePhoto, photoUrl, cachedUrl, forget, askPersist, exportJournal, importJournal } from './journal.js';
+import { J, jid, makePhoto, exifDate, photoUrl, cachedUrl, forget, askPersist, exportJournal, importJournal } from './journal.js';
 
 /* ── Constants ── */
 const KEY = 'travel:v1', PREF = 'travel:prefs';
@@ -370,6 +370,8 @@ function Day({ id, n }) {
   const dayEnts = journal.filter(e => e.tripId === id && e.date === d.date).sort(byTime);
   const addEntry = stop => open('entry', { tripId:id, date:d.date, stop });
   const dc = dayCost(d);
+  const dayNote = dayEnts.find(e => e.kind === 'day');
+  const moments = dayEnts.filter(e => e.kind !== 'day');
   const rem = t.checklist.map((c, i) => ({ ...c, i })).filter(c => c.day === d.date);
   const toggle = j => setOpened(s => { const x = new Set(s); x.has(j) ? x.delete(j) : x.add(j); return x; });
   return html`<div class="th" style=${{ '--accent': t.accent }}>
@@ -397,7 +399,7 @@ function Day({ id, n }) {
         <label for=${'rm-' + c.i}><span>${c.text}</span>${c.sub && html`<small>${c.sub}</small>`}</label></li>`)}</ul></section>`}
       <div class="seg dseg" role="tablist">
         <button role="tab" aria-selected=${dtab === 'plan'} onClick=${() => setDtab('plan')}><${Icon} n="cal"/>行程</button>
-        <button role="tab" aria-selected=${dtab === 'journal'} onClick=${() => setDtab('journal')}><${Icon} n="cam"/>日記 ${dayEnts.length > 0 && html`<small>${dayEnts.length}</small>`}</button>
+        <button role="tab" aria-selected=${dtab === 'journal'} onClick=${() => setDtab('journal')}><${Icon} n="cam"/>日記 ${dayNote && MOODS[dayNote.mood] ? MOODS[dayNote.mood][0] : ''} ${moments.length > 0 && html`<small>${moments.length}</small>`}</button>
       </div>
       <div class="tabpane" key=${dtab}>
       ${dtab === 'plan' && html`<div>
@@ -409,9 +411,9 @@ function Day({ id, n }) {
       ${d.notes.map(x => html`<div class="dnote"><b>${x.title}</b>${x.text}</div>`)}
       </div>`}
       ${dtab === 'journal' && html`<section class="jday">
-        ${!dayEnts.length && html`<p class="empty">今天還沒有日記。<br/>按右下角「記一筆」寫下感覺，或在行程裡點開地點記在那個景點。</p>`}
-        ${dayEnts.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}
-        <button class="addrow" onClick=${() => addEntry(null)}><${Icon} n="plus"/>記一筆今天的感覺</button>
+        <${DayNote} e=${dayNote} t=${t} d=${d.date} onWrite=${mood => open('daynote', { tripId:id, date:d.date, mood })}/>
+        ${!moments.length && html`<p class="empty">還沒有記下的片段。<br/>按右下角「記一筆」，或在行程裡點開地點記在那個景點。</p>`}
+        ${moments.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}
       </section>`}
       </div>
       <nav class="daynav">
@@ -516,6 +518,7 @@ function NewerBar({ t }) {
 const NotFound = () => html`<header class="bar"><button class="ib" aria-label="回首頁" onClick=${() => go('')}><${Icon} n="back"/></button><div class="mid">旅程手帖</div><div></div></header><main class="wrap"><p class="empty">找不到這個旅程，可能已經刪除了</p></main>`;
 
 /* ── Journal ── */
+const MOODS = { joy:['😆','超開心'], happy:['😊','開心'], love:['🥰','幸福'], calm:['😌','放鬆'], tired:['😴','好累'], meh:['🥲','有點可惜'] };
 const byTime = (a, b) => a.date.localeCompare(b.date) || (a.time || '99').localeCompare(b.time || '99') || (a.created || '').localeCompare(b.created || '');
 const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 function Photo({ id, kind = 'thumb', onClick, cls }) {
@@ -523,6 +526,19 @@ function Photo({ id, kind = 'thumb', onClick, cls }) {
   useEffect(() => { let on = true; if (!u) photoUrl(id, kind).then(x => { if (on) setU(x); }).catch(() => {}); return () => { on = false; }; }, [id, kind]);
   const st = u ? { backgroundImage:`url("${u}")` } : null, c = 'pic ' + (u ? 'in ' : 'ld ') + (cls || '');
   return onClick ? html`<button type="button" class=${c} style=${st} onClick=${onClick} aria-label="放大照片"></button>` : html`<div class=${c} style=${st}></div>`;
+}
+function DayNote({ e, t, d, onWrite }) {
+  const { open } = useApp();
+  if (!e) return html`<section class="dnotec empty">
+    <h3>今天的心得</h3><p class="muted">今天過得怎麼樣？選一個心情，寫幾句。</p>
+    <div class="moods">${Object.entries(MOODS).map(([k, [em, l]]) => html`<button type="button" onClick=${() => onWrite(k)}><span>${em}</span><small>${l}</small></button>`)}</div>
+  </section>`;
+  const m = MOODS[e.mood];
+  return html`<section class="dnotec">
+    <header>${m && html`<span class="mbig">${m[0]}</span>`}<div><h3>今天的心得</h3>${m && html`<small>${m[1]}</small>`}</div>
+      <button class="ib sm" aria-label="編輯心得" onClick=${() => open('daynote', { tripId:t.id, date:d, id:e.id })}><${Icon} n="pencil"/></button></header>
+    ${e.text && html`<p>${e.text}</p>`}
+  </section>`;
 }
 function Entry({ e, t, showStop, compact }) {
   const { open, setViewer } = useApp();
@@ -556,8 +572,10 @@ function JournalTab({ t, ents: all }) {
     ${all.length > 0 && html`<p class="muted jsum">${ents.length} 則・${photos} 張照片，只存在這支手機上</p>`}
     ${!all.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>照片和文字只會存在這支手機上。</p>`}
     ${t.days.map((d, i) => { const de = ents.filter(e => e.date === d.date); if (!de.length) return null; const dt = pd(d.date);
-      return html`<section class="jdaysec"><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em><${Icon} n="next"/></a>
-        ${de.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`; })}
+      const note = de.find(e => e.kind === 'day'), rest = de.filter(e => e.kind !== 'day');
+      return html`<section class="jdaysec"><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em>${note && MOODS[note.mood] && html`<i class="jmood">${MOODS[note.mood][0]}</i>`}<${Icon} n="next"/></a>
+        ${note && html`<${DayNote} e=${note} t=${t} d=${d.date}/>`}
+        ${rest.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`; })}
     ${other.length > 0 && html`<section class="jdaysec"><div class="jdh"><em>其他日子</em></div>${other.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`}
   </div>`;
 }
@@ -590,14 +608,31 @@ function EntrySheet({ tripId, id, date, stop }) {
   if (f.stop && !stopOpts[f.stop]) stopOpts[f.stop] = f.stop;
   const dayOpts = Object.fromEntries(t.days.map((d, i) => [d.date, `第 ${i+1} 天・${fmtDot(d.date)} ${d.title}`]));
   if (!dayOpts[f.date]) dayOpts[f.date] = fmtDot(f.date);
+  const [hint, setHint] = useState('');
+  const dates = new Set(t.days.map(d => d.date));
+  const useTaken = list => {
+    const ok = list.filter(Boolean).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+    if (!ok.length) return false;
+    const first = ok.find(x => x.date === f.date) || ok.find(x => dates.has(x.date));
+    if (!first) return false;
+    setF(x => ({ ...x, time: first.time, ...(first.date !== x.date ? { date: first.date, stop: '' } : {}) }));
+    setHint(`已改成照片拍攝時間 ${first.date !== f.date ? fmtDot(first.date) + ' ' : ''}${first.time}`);
+    return true;
+  };
   const pick = async ev => {
     const files = [...ev.target.files]; ev.target.value = ''; if (!files.length) return;
-    setBusy(files.length);
+    setBusy(files.length); const taken = [];
     for (const file of files) {
-      try { const p = await makePhoto(file); added.current.push(p.id); setF(x => ({ ...x, photos:[...x.photos, p.id] })); }
+      try { const p = await makePhoto(file); taken.push(p.taken); added.current.push(p.id); setF(x => ({ ...x, photos:[...x.photos, p.id] })); }
       catch (err) { flash('有一張照片讀不出來，換一張試試'); }
       setBusy(b => b - 1);
     }
+    useTaken(taken);
+  };
+  const timeFrom = async ev => {
+    const files = [...ev.target.files]; ev.target.value = ''; if (!files.length) return;
+    const taken = await Promise.all(files.map(exifDate));
+    if (!useTaken(taken)) flash('這些照片讀不到拍攝時間');
   };
   const rm = pid => { setF(x => ({ ...x, photos:x.photos.filter(p => p !== pid) })); removed.current.push(pid); };
   const cancel = async () => { close(); for (const p of added.current) { try { await J.delPhoto(p); forget(p); } catch (e) {} } };
@@ -622,7 +657,10 @@ function EntrySheet({ tripId, id, date, stop }) {
     <div class="jaddrow"><label class="btn filebtn jaddph"><${Icon} n="cam"/>加照片<input type="file" accept="image/*" multiple onChange=${pick}/></label><span class="muted">存壓縮版，原圖還在相簿</span></div>
     <div class="grp">在哪裡・什麼時候</div>
     <${F} label="哪一天"><${Sel} v=${f.date} set=${v => setF(x => ({ ...x, date:v, stop:'' }))} opts=${dayOpts}/><//>
-    <div class="grid2"><${F} label="地點"><${Sel} v=${f.stop} set=${v => u('stop', v)} opts=${stopOpts}/><//><${F} label="時間"><${Txt} type="time" v=${f.time} set=${v => u('time', v)}/><//></div>
+    <div class="grid2"><${F} label="地點"><${Sel} v=${f.stop} set=${v => u('stop', v)} opts=${stopOpts}/><//><${F} label="時間"><${Txt} type="time" v=${f.time} set=${v => { u('time', v); setHint(''); }}/><//></div>
+    ${hint && html`<p class="muted jhint"><${Icon} n="clock"/>${hint}</p>`}
+    <label class="btn filebtn jtime"><${Icon} n="clock"/>從原始照片抓時間<input type="file" accept="image/*" multiple onChange=${timeFrom}/></label>
+    <p class="muted">從相簿再選一次同樣的照片，只會改時間，不會多加照片。</p>
   <//>`;
 }
 function JBackupSheet({ tripId }) {
@@ -653,6 +691,23 @@ function JBackupSheet({ tripId }) {
       <span class="btn wide filebtn"><${Icon} n="load"/>${st && file === null && st.startsWith('匯入') ? st : '匯入日記檔（合併另一支手機的）'}<input type="file" accept="application/json,.json" onChange=${imp}/></span>
     </div>
     <p class="muted" style="margin-top:12px">在預覽頁面裡不能下載或分享，請在加到主畫面的 app 裡操作。</p>
+  <//>`;
+}
+
+function DayNoteSheet({ tripId, date, id, mood }) {
+  const { data, journal, saveEntry, delEntry, close, confirm, open } = useApp();
+  const t = data.trips.find(x => x.id === tripId);
+  const e0 = id ? journal.find(x => x.id === id) : journal.find(x => x.tripId === tripId && x.date === date && x.kind === 'day');
+  const [f, setF] = useState(() => e0 ? { ...e0 } : { id: jid('e'), tripId, date, kind:'day', stop:null, mood: mood || '', time: nowHM(), text:'', photos:[], created: new Date().toISOString() });
+  const dirty = useDirty(f);
+  const di = t.days.findIndex(d => d.date === date);
+  const save = async () => { if (!f.mood && !f.text.trim()) return close(); await saveEntry({ ...f, text: f.text.trim(), updated: new Date().toISOString() }); close(); };
+  const del = async () => { if (await confirm('刪除今天的心得？', '刪除')) { if (e0) await delEntry(e0); } else open('daynote', { tripId, date, id }); };
+  return html`<${Sheet} title=${'心得・' + (di >= 0 ? '第 ' + (di + 1) + ' 天 ' : '') + fmtDot(date)} onClose=${close} dirty=${dirty} onSave=${save} footer=${html`<${Foot} onSave=${save} onDel=${e0 ? del : null}/>`}>
+    <div class="grp" style="margin-top:0">今天的心情</div>
+    <div class="moods pick">${Object.entries(MOODS).map(([k, [em, l]]) => html`<button type="button" aria-pressed=${f.mood === k} onClick=${() => setF(x => ({ ...x, mood: x.mood === k ? '' : k }))}><span>${em}</span><small>${l}</small></button>`)}</div>
+    <div class="grp">心得</div>
+    <${F} label="今天最喜歡的、最好笑的、下次還想做的…"><${Area} v=${f.text} set=${v => setF(x => ({ ...x, text:v }))} rows="6"/><//>
   <//>`;
 }
 
@@ -927,7 +982,7 @@ function ConfirmSheet({ msg, ok, res }) {
   return html`<${Sheet} title="確認" onClose=${() => done(false)} footer=${html`<button class="btn" onClick=${() => done(false)}>取消</button><button class="btn pri" style="background:#B3412F;border-color:#B3412F" onClick=${() => done(true)}>${ok}</button>`}>
     <p style="margin:4px 0 8px;line-height:1.75">${msg}</p><//>`;
 }
-const SHEETS = { entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
+const SHEETS = { daynote:DayNoteSheet, entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
 
 render(html`<${App}/>`, document.getElementById('app'));
 

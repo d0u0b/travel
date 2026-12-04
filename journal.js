@@ -36,11 +36,40 @@ function scale(img, max, q) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return new Promise(res => c.toBlob(b => res(b), 'image/jpeg', q));
 }
+/* When a photo was taken: read DateTimeOriginal from the JPEG's EXIF block (returns { date, time } or null) */
+export async function exifDate(file) {
+  try {
+    const buf = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (buf.getUint16(0) !== 0xFFD8) return null;
+    let o = 2;
+    while (o + 4 < buf.byteLength) {
+      const m = buf.getUint16(o), len = buf.getUint16(o + 2);
+      if (m === 0xFFE1 && buf.getUint32(o + 4) === 0x45786966) return readTiff(buf, o + 10);
+      if ((m & 0xFF00) !== 0xFF00 || m === 0xFFDA) return null;
+      o += 2 + len;
+    }
+  } catch (e) {}
+  return null;
+}
+function readTiff(v, t) {
+  const le = v.getUint16(t) === 0x4949;
+  const u16 = o => v.getUint16(o, le), u32 = o => v.getUint32(o, le);
+  const str = (o, n) => { let s = ''; for (let i = 0; i < n - 1; i++) s += String.fromCharCode(v.getUint8(o + i)); return s; };
+  const tags = ifd => { const out = {}; const n = u16(ifd); for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; out[u16(e)] = { type: u16(e + 2), count: u32(e + 4), at: e + 8 }; } return out; };
+  const val = x => x.count > 4 ? t + u32(x.at) : x.at;
+  const ifd0 = tags(t + u32(t + 4));
+  let raw = null;
+  if (ifd0[0x8769]) { const ex = tags(t + u32(ifd0[0x8769].at)); const x = ex[0x9003] || ex[0x9004]; if (x) raw = str(val(x), x.count); }
+  if (!raw && ifd0[0x0132]) raw = str(val(ifd0[0x0132]), ifd0[0x0132].count);
+  const m = raw && raw.match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/);
+  return m ? { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${m[4]}:${m[5]}` } : null;
+}
 export async function makePhoto(blob, id) {
   const url = URL.createObjectURL(blob);
   try {
     const img = await loadImg(url);
-    const p = { id: id || jid('p'), full: await scale(img, 1600, .82), thumb: await scale(img, 480, .76), w: img.naturalWidth, h: img.naturalHeight };
+    const taken = blob instanceof File ? await exifDate(blob) : null;
+    const p = { id: id || jid('p'), full: await scale(img, 1600, .82), thumb: await scale(img, 480, .76), w: img.naturalWidth, h: img.naturalHeight, taken };
     await J.putPhoto(p); return p;
   } finally { URL.revokeObjectURL(url); }
 }

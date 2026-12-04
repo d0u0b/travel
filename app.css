@@ -457,3 +457,26 @@ button.pic{cursor:zoom-in}
 .ckb .ib.sm{width:34px;height:34px}
 .ckb .ib.sm svg{width:16px;height:16px}
 .checks + .addrow{margin-top:10px}
+
+/* Day note with mood */
+.dnotec{background:var(--card);border-radius:12px;box-shadow:var(--sh);padding:16px 12px 18px 18px;margin-bottom:16px;border-top:3px solid var(--accent)}
+.dnotec header{display:flex;align-items:center;gap:12px}
+.dnotec header div{flex:1}
+.dnotec h3{margin:0;font-size:15px;font-weight:700;letter-spacing:.05em}
+.dnotec header small{display:block;color:var(--acc-ink);font-size:12.5px}
+.dnotec .mbig{font-size:34px;line-height:1}
+.dnotec > p{margin:10px 6px 0 0;font-size:15px;line-height:1.85;white-space:pre-line;font-family:var(--ff)}
+.dnotec.empty{border-top-color:var(--line)}
+.dnotec.empty .muted{margin:4px 0 12px}
+.moods{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.moods button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 6px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+.moods button span{font-size:24px;line-height:1.2}
+.moods button small{font-size:11px;color:var(--mut);white-space:nowrap}
+.moods button[aria-pressed=true]{border-color:var(--accent);background:var(--acc-soft)}
+.moods button[aria-pressed=true] small{color:var(--acc-ink);font-weight:500}
+.dnotec.empty{margin-right:0}
+.jmood{font-style:normal;font-size:18px;align-self:center}
+.jhint{display:flex;align-items:center;gap:6px;margin:-6px 0 10px;color:var(--acc-ink)}
+.jhint svg{width:15px;height:15px}
+.jtime{height:40px;font-size:14px;padding:0 14px}
+@media (max-width:380px){.moods button small{font-size:10px}.moods button span{font-size:21px}}
