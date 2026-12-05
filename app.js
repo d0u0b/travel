@@ -472,7 +472,7 @@ function Stop({ t, s, j, open, onToggle, onEdit, edit, ents, onAdd }) {
         ${(s.info||[]).length > 0 && html`<ul class="info">${s.info.map(x => html`<li>${x}</li>`)}</ul>`}
         ${(s.legs||[]).length > 0 && html`<div class="route">${s.legs.map(l => html`<div class="leg"><span class=${'ln ' + (l.k || 'ot')}>${l.line || LEGK[l.k]}</span>${l.text}${l.time && html`<span class="tm">${l.time}</span>`}${l.hint && html`<span class="hint">${l.hint}</span>`}</div>`)}</div>`}
         <div class="maps">${(s.maps||[]).map(m => html`<a class="mapbtn" href=${mapUrl(m, t)} target="_blank" rel="noopener"><${Icon} n="nav"/><span>Google 地圖・${MODES[m.mode] || '導航'}<small>${m.from || '目前位置'} → ${m.to}</small></span></a>`)}
-          ${!(s.maps||[]).length && html`<a class="mapbtn" href=${searchUrl(q)} target="_blank" rel="noopener"><${Icon} n="pin"/><span>在 Google 地圖上看<small>${s.type === 'stay' && t.stay ? t.stay.split('・')[0] : s.title}</small></span></a>`}</div>
+          ${!(s.maps||[]).length && !s.nomap && html`<a class="mapbtn" href=${searchUrl(q)} target="_blank" rel="noopener"><${Icon} n="pin"/><span>在 Google 地圖上看<small>${s.type === 'stay' && t.stay ? t.stay.split('・')[0] : s.title}</small></span></a>`}</div>
         ${(s.eats||[]).length > 0 && html`<div class="eats">${s.eats.map(e => html`<div><b>${e.name}</b>${e.text && html`<span>${e.text}</span>`}</div>`)}</div>`}
         ${(s.links||[]).length > 0 && html`<div class="links">${s.links.map(l => html`<a href=${l.url} target="_blank" rel="noopener">${l.label || l.url}</a>`)}</div>`}
         <div class="jbox">
