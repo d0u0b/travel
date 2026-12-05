@@ -185,7 +185,7 @@ function App() {
   }, []);
   useEffect(() => {
     const local = store.load();
-    fetch('data/trips.json', { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
+    fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
       seed.current = s;
       let d = local && Array.isArray(local.trips) ? local : null; const updatedNames = [];
       if (!d) d = s ? clone(s) : { version:1, trips:[] };
