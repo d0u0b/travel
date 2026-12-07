@@ -561,6 +561,16 @@ function Photo({ id, kind = 'thumb', onClick, cls }) {
   const st = u ? { backgroundImage:`url("${u}")` } : null, c = 'pic ' + (u ? 'in ' : 'ld ') + (cls || '');
   return onClick ? html`<button type="button" class=${c} style=${st} onClick=${onClick} aria-label="放大照片"></button>` : html`<div class=${c} style=${st}></div>`;
 }
+function Clamp({ text, cls }) {
+  const r = useRef(null), [open, setOpen] = useState(false), [long, setLong] = useState(false);
+  useEffect(() => { const el = r.current; if (el && !open) setLong(el.scrollHeight > el.clientHeight + 2); }, [text, open]);
+  return html`<div class=${'clamp ' + (cls || '')}><p ref=${r} class=${open ? '' : 'cl'}>${text}</p>${(long || open) && html`<button type="button" class="more" onClick=${() => setOpen(!open)}>${open ? '收起' : '展開'}</button>`}</div>`;
+}
+function Pics({ ids }) {
+  const { setViewer } = useApp();
+  const n = ids.length, show = ids.slice(0, 3);
+  return html`<div class=${'pics n' + Math.min(n, 3)}>${show.map((p, i) => html`<div class="pw"><${Photo} id=${p} kind=${n === 1 ? 'full' : 'thumb'} onClick=${() => setViewer({ ids, i })}/>${i === 2 && n > 3 && html`<span class="pmore">+${n - 3}</span>`}</div>`)}</div>`;
+}
 function DayNote({ e, t, d, onWrite }) {
   const { open } = useApp();
   if (!e) return html`<section class="dnotec empty">
@@ -571,11 +581,11 @@ function DayNote({ e, t, d, onWrite }) {
   return html`<section class="dnotec">
     <header>${m && html`<span class="mbig">${m[0]}</span>`}<div><h3>今天的心得</h3>${m && html`<small>${m[1]}</small>`}</div>
       <button class="ib sm" aria-label="編輯心得" onClick=${() => open('daynote', { tripId:t.id, date:d, id:e.id })}><${Icon} n="pencil"/></button></header>
-    ${e.text && html`<p>${e.text}</p>`}
+    ${e.text && html`<${Clamp} text=${e.text}/>`}
   </section>`;
 }
 function Entry({ e, t, showStop, compact }) {
-  const { open, setViewer } = useApp();
+  const { open } = useApp();
   const n = (e.photos || []).length;
   const head = e.time || (showStop && e.stop);
   const pen = html`<button class="ib sm" aria-label="編輯這則日記" onClick=${() => open('entry', { tripId:t.id, id:e.id })}><${Icon} n="pencil"/></button>`;
@@ -585,8 +595,8 @@ function Entry({ e, t, showStop, compact }) {
       ${showStop && e.stop && html`<span class="jstop"><${Icon} n="pin"/>${e.stop}</span>`}
       ${pen}
     </header>`}
-    ${(e.text || !head) && html`<div class="jtx">${e.text && html`<p>${e.text}</p>`}${!head && pen}</div>`}
-    ${n > 0 && html`<div class=${'pics n' + Math.min(n, 3)}>${e.photos.map((p, i) => html`<${Photo} id=${p} kind=${n === 1 ? 'full' : 'thumb'} onClick=${() => setViewer({ ids:e.photos, i })}/>`)}</div>`}
+    ${(e.text || !head) && html`<div class="jtx">${e.text && html`<${Clamp} text=${e.text}/>`}${!head && pen}</div>`}
+    ${n > 0 && html`<${Pics} ids=${e.photos}/>`}
   </article>`;
 }
 function JournalTab({ t, ents: all }) {
@@ -597,17 +607,19 @@ function JournalTab({ t, ents: all }) {
   const dates = new Set(t.days.map(d => d.date));
   const other = ents.filter(e => !dates.has(e.date));
   const photos = ents.reduce((a, e) => a + (e.photos || []).length, 0);
+  const jdays = t.days.map(d => { const de = ents.filter(e => e.date === d.date); return de.length ? { d, note: de.find(e => e.kind === 'day') } : null; }).filter(Boolean);
   return html`<div>
     <div class="jtools">
       <button class="btn pri" onClick=${() => open('entry', { tripId:t.id, date: inTrip ? td : t.start, stop:null })}><${Icon} n="cam"/>記一筆</button>
       <button class="btn" onClick=${() => open('jbackup', { tripId:t.id })}><${Icon} n="save"/>備份・合併</button>
     </div>
     ${all.length > 0 && html`<div class="chips jf" role="tablist">${[['all','全部'],['text','只看文字'],['photo','只看照片']].map(([k, l]) => html`<button role="tab" aria-selected=${only === k} onClick=${() => setOnly(k)}>${l}</button>`)}</div>`}
+    ${jdays.length > 1 && html`<nav class="jjump" aria-label="跳到某一天">${jdays.map(({ d, note }) => { const dt = pd(d.date); return html`<button type="button" onClick=${() => { const el = document.getElementById('jd-' + d.date); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); }}>${dt.getMonth()+1}/${dt.getDate()}${note && MOODS[note.mood] ? ' ' + MOODS[note.mood][0] : ''}</button>`; })}</nav>`}
     ${all.length > 0 && html`<p class="muted jsum">${ents.length} 則・${photos} 張照片，只存在這支手機上</p>`}
     ${!all.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>照片和文字只會存在這支手機上。</p>`}
     ${t.days.map((d, i) => { const de = ents.filter(e => e.date === d.date); if (!de.length) return null; const dt = pd(d.date);
       const note = de.find(e => e.kind === 'day'), rest = de.filter(e => e.kind !== 'day');
-      return html`<section class="jdaysec"><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em>${note && MOODS[note.mood] && html`<i class="jmood">${MOODS[note.mood][0]}</i>`}<${Icon} n="next"/></a>
+      return html`<section class="jdaysec" id=${'jd-' + d.date}><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em>${note && MOODS[note.mood] && html`<i class="jmood">${MOODS[note.mood][0]}</i>`}<${Icon} n="next"/></a>
         ${note && html`<${DayNote} e=${note} t=${t} d=${d.date}/>`}
         ${rest.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`; })}
     ${other.length > 0 && html`<section class="jdaysec"><div class="jdh"><em>其他日子</em></div>${other.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`}
