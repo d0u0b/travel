@@ -502,11 +502,20 @@ button.pic{cursor:zoom-in}
 
 /* journal timeline */
 .tl{list-style:none;margin:0;padding:0;position:relative}
-.tl::before{content:'';position:absolute;left:55px;top:10px;bottom:24px;width:1.5px;background:var(--line)}
-.tli{display:grid;grid-template-columns:46px 20px 1fr;align-items:start;position:relative}
-.tlt{font:400 14px/1 var(--fn);color:var(--mut);text-align:right;padding-top:17px;letter-spacing:.02em}
-.tld{justify-self:center;margin-top:16px;width:11px;height:11px;border-radius:50%;background:var(--bg);border:2px solid var(--accent);box-sizing:border-box;position:relative;z-index:1}
-.tli.ph .tld{background:var(--accent)}
-.tli .jent{margin-left:4px;padding-left:14px}
-.tli .jent > .jtx:first-child{padding-top:6px}
-.tli + .tli{margin-top:2px}
+.tl::before{content:'';position:absolute;left:15px;top:20px;bottom:28px;width:1.5px;background:var(--line)}
+.tli{position:relative;margin-bottom:18px}
+.tlh{display:flex;align-items:center;gap:10px;min-height:36px}
+.tld{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--acc-soft);color:var(--acc-ink);position:relative;z-index:1;box-shadow:0 0 0 4px var(--bg)}
+.tld svg{width:16px;height:16px}
+.tlh time{font:400 15px var(--fn);color:var(--ink);letter-spacing:.02em}
+.tls{font-size:13.5px;color:var(--mut);flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tlh .ib.sm{width:34px;height:34px;margin-left:auto;flex:none}
+.tlh .ib.sm svg{width:15px;height:15px;color:var(--mut)}
+.tlc{margin:6px 0 0 42px;background:var(--card);border-radius:12px;box-shadow:var(--sh);padding:14px 12px 14px 16px;display:flex;gap:12px;align-items:flex-start}
+.tlc.only{padding:8px}
+.tlc.only .pics{margin:0;flex:1}
+.tlc .clamp p{margin:0;font-size:15px;line-height:1.75;white-space:pre-line}
+.tlc .clamp .more{padding-bottom:0}
+.tlth{flex:none;position:relative;width:88px;height:88px;padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--soft);cursor:zoom-in}
+.tlth .pic{position:absolute;inset:0;border-radius:0}
+.tlth span{position:absolute;right:5px;bottom:5px;background:rgba(0,0,0,.55);color:#fff;font:400 12px/1 var(--fn);padding:4px 6px;border-radius:6px}
