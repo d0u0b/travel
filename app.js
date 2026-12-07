@@ -434,7 +434,7 @@ function Day({ id, n }) {
       ${dtab === 'journal' && html`<section class="jday">
         <${DayNote} e=${dayNote} t=${t} d=${d.date} onWrite=${mood => open('daynote', { tripId:id, date:d.date, mood })}/>
         ${!moments.length && html`<p class="empty">還沒有記下的片段。<br/>按右下角「記一筆」，或在行程裡點開地點記在那個景點。</p>`}
-        ${moments.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}
+        ${moments.length > 0 && html`<${Timeline} ents=${moments} t=${t} showStop=${1}/>`}
       </section>`}
       </div>
       <nav class="daynav">
@@ -584,14 +584,19 @@ function DayNote({ e, t, d, onWrite }) {
     ${e.text && html`<${Clamp} text=${e.text}/>`}
   </section>`;
 }
-function Entry({ e, t, showStop, compact }) {
+function Timeline({ ents, t, showStop }) {
+  return html`<ol class="tl">${ents.map(e => html`<li class=${'tli' + ((e.photos || []).length ? ' ph' : '')}>
+    <time class="tlt">${e.time || ''}</time><i class="tld" aria-hidden="true"></i>
+    <${Entry} e=${e} t=${t} showStop=${showStop} tl=${1}/></li>`)}</ol>`;
+}
+function Entry({ e, t, showStop, compact, tl }) {
   const { open } = useApp();
   const n = (e.photos || []).length;
-  const head = e.time || (showStop && e.stop);
+  const head = (!tl && e.time) || (showStop && e.stop);
   const pen = html`<button class="ib sm" aria-label="編輯這則日記" onClick=${() => open('entry', { tripId:t.id, id:e.id })}><${Icon} n="pencil"/></button>`;
   return html`<article class=${'jent' + (compact ? ' compact' : '') + (n ? '' : ' slim')}>
     ${head && html`<header>
-      ${e.time && html`<time>${e.time}</time>`}
+      ${!tl && e.time && html`<time>${e.time}</time>`}
       ${showStop && e.stop && html`<span class="jstop"><${Icon} n="pin"/>${e.stop}</span>`}
       ${pen}
     </header>`}
@@ -621,8 +626,8 @@ function JournalTab({ t, ents: all }) {
       const note = de.find(e => e.kind === 'day'), rest = de.filter(e => e.kind !== 'day');
       return html`<section class="jdaysec" id=${'jd-' + d.date}><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em>${note && MOODS[note.mood] && html`<i class="jmood">${MOODS[note.mood][0]}</i>`}<${Icon} n="next"/></a>
         ${note && html`<${DayNote} e=${note} t=${t} d=${d.date}/>`}
-        ${rest.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`; })}
-    ${other.length > 0 && html`<section class="jdaysec"><div class="jdh"><em>其他日子</em></div>${other.map(e => html`<${Entry} e=${e} t=${t} showStop=${1}/>`)}</section>`}
+        ${rest.length > 0 && html`<${Timeline} ents=${rest} t=${t} showStop=${1}/>`}</section>`; })}
+    ${other.length > 0 && html`<section class="jdaysec"><div class="jdh"><em>其他日子</em></div><${Timeline} ents=${other} t=${t} showStop=${1}/></section>`}
   </div>`;
 }
 function Viewer({ ids, i, onClose }) {

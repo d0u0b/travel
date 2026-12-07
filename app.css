@@ -499,3 +499,14 @@ button.pic{cursor:zoom-in}
 .jjump::-webkit-scrollbar{display:none}
 .jjump button{flex:none;height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:400 14px var(--fn);cursor:pointer}
 .jdaysec{scroll-margin-top:120px}
+
+/* journal timeline */
+.tl{list-style:none;margin:0;padding:0;position:relative}
+.tl::before{content:'';position:absolute;left:55px;top:10px;bottom:24px;width:1.5px;background:var(--line)}
+.tli{display:grid;grid-template-columns:46px 20px 1fr;align-items:start;position:relative}
+.tlt{font:400 14px/1 var(--fn);color:var(--mut);text-align:right;padding-top:17px;letter-spacing:.02em}
+.tld{justify-self:center;margin-top:16px;width:11px;height:11px;border-radius:50%;background:var(--bg);border:2px solid var(--accent);box-sizing:border-box;position:relative;z-index:1}
+.tli.ph .tld{background:var(--accent)}
+.tli .jent{margin-left:4px;padding-left:14px}
+.tli .jent > .jtx:first-child{padding-top:6px}
+.tli + .tli{margin-top:2px}
