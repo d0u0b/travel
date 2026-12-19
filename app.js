@@ -168,6 +168,10 @@ function App() {
   const [auth, setAuth] = useState(C.cloudOn ? 'loading' : 'off');
   const [sync, setSync] = useState({ busy:false, err:'', at:C.lastSync() });
   const authRef = useRef(auth); authRef.current = auth;
+  const [people, setPeople] = useState(() => C.cloudOn ? C.cachedMembers() : {});
+  const [me, setMe] = useState(null);
+  const [whoVer, setWhoVer] = useState(0);
+  const refreshPeople = async () => { try { let pm = await C.getMembers(); if (await C.ensureName(pm)) pm = await C.getMembers(); setPeople(pm); } catch (e) {} };
   useEffect(() => { J.all().then(es => setJournal(es || [])).catch(() => {}); }, []);
   const reloadJournal = () => J.all().then(es => setJournal(es || [])).catch(() => {});
   const saveEntry = async e => { await J.put(e); setJournal(js => [...js.filter(x => x.id !== e.id), e]); askPersist(); soon(); };
@@ -239,6 +243,8 @@ function App() {
       await C.pushTrips(cur.trips, cur.deleted);
       if (await C.pullJournal()) await reloadJournal();
       await C.pushJournal();
+      setWhoVer(v => v + 1);
+      await refreshPeople();
       C.stamp(); setSync({ busy:false, err:'', at:C.lastSync() });
     } catch (e) {
       setSync(x => ({ ...x, busy:false, err: navigator.onLine === false ? '離線中，連上網路會自動同步' : '同步失敗，稍後會再試' + (e && e.message ? '（' + e.message + '）' : '') }));
@@ -252,6 +258,7 @@ function App() {
     setRemote(C.fetchPhoto);
     const check = async s => {
       if (!s) return setAuth('out');
+      setMe(s.user ? s.user.id : null);
       if (C.needPassword) return setAuth('setpw');
       try { setAuth((await C.isMember()) ? 'in' : 'guest'); } catch (e) { setAuth('in'); }   // offline: trust the saved login
     };
@@ -278,7 +285,7 @@ function App() {
     const wait = Math.max(0, 2700 - performance.now());
     const t = setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 700); }, wait); return () => clearTimeout(t); }, [!!data, auth === 'loading']);
   if (!data) return null;
-  const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed, journal, saveEntry, delEntry, reloadJournal, setViewer, auth, setAuth, sync, runSync };
+  const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed, journal, saveEntry, delEntry, reloadJournal, setViewer, auth, setAuth, sync, runSync, people, me, whoVer, refreshPeople };
   if (auth === 'loading') return null;
   if (auth === 'out' || auth === 'guest' || auth === 'setpw') return html`<${Ctx.Provider} value=${api}><${Login} mode=${auth}/>${toast && html`<div class="toast" role="status">${toast}</div>`}<//>`;
   const S = sheet && SHEETS[sheet.kind];
@@ -637,16 +644,31 @@ function DayNote({ e, t, d, onWrite }) {
   </section>`;
   const m = MOODS[e.mood];
   return html`<section class="dnotec">
-    <header>${m && html`<span class="mbig">${m[0]}</span>`}<div><h3>今天的心得</h3>${m && html`<small>${m[1]}</small>`}</div>
+    <header>${m && html`<span class="mbig">${m[0]}</span>`}<div><h3>今天的心得</h3>${m && html`<small>${m[1]}</small>`}</div><${Author} id=${e.id}/>
       <button class="ib sm" aria-label="編輯心得" onClick=${() => open('daynote', { tripId:t.id, date:d, id:e.id })}><${Icon} n="pencil"/></button></header>
     ${e.text && html`<${Clamp} text=${e.text}/>`}
   </section>`;
+}
+/* ── People ── */
+function Avatar({ m, size = 24 }) {
+  const name = (m && m.name) || '?';
+  const st = { width: size + 'px', height: size + 'px', fontSize: Math.round(size * .46) + 'px', background: (m && m.color) || '#83837F' };
+  return m && m.avatar ? html`<img class="av" src=${m.avatar} alt="" style=${st}/>` : html`<span class="av" style=${st} aria-hidden="true">${[...name][0].toUpperCase()}</span>`;
+}
+function Author({ id }) {
+  const { people, me, whoVer } = useApp();
+  if (!C.cloudOn) return null;
+  const w = C.whoWrote(id) || { by: me };
+  const by = people[w.by], ed = w.ed && w.ed !== w.by ? people[w.ed] : null;
+  if (!by) return null;
+  return html`<span class="who" title=${ed ? `${by.name} 寫的，${ed.name} 改過` : `${by.name} 寫的`}><${Avatar} m=${by} size=${20}/><span>${by.name}${ed ? html`<i>・${ed.name} 改過</i>` : ''}</span></span>`;
 }
 function Timeline({ ents, t, day, showStop }) {
   const { open, setViewer } = useApp();
   const ic = e => { const st = day && e.stop ? day.stops.find(x => x.title === e.stop) : null; return st && TYPES[st.type] ? TYPES[st.type][1] : (e.stop ? 'pin' : 'note'); };
   return html`<ol class="tl">${ents.map(e => { const ph = e.photos || [], n = ph.length; return html`<li class="tli">
     <div class="tlh"><span class="tld"><${Icon} n=${ic(e)}/></span>${e.time && html`<time>${e.time}</time>`}${showStop && e.stop && html`<span class="tls">${e.stop}</span>`}
+      <${Author} id=${e.id}/>
       <button class="ib sm" aria-label="編輯這則日記" onClick=${() => open('entry', { tripId:t.id, id:e.id })}><${Icon} n="pencil"/></button></div>
     ${(e.text || n > 0) && html`<div class=${'tlc' + (e.text ? '' : ' only')}>${e.text ? html`<${Clamp} text=${e.text}/>${n > 0 && html`<button type="button" class="tlth" aria-label="看照片" onClick=${() => setViewer({ ids:ph, i:0 })}><${Photo} id=${ph[0]} kind="thumb"/>${n > 1 && html`<span>+${n - 1}</span>`}</button>`}` : html`<${Pics} ids=${ph}/>`}</div>`}
   </li>`; })}</ol>`;
@@ -660,6 +682,7 @@ function Entry({ e, t, showStop, compact }) {
     ${head && html`<header>
       ${e.time && html`<time>${e.time}</time>`}
       ${showStop && e.stop && html`<span class="jstop"><${Icon} n="pin"/>${e.stop}</span>`}
+      <${Author} id=${e.id}/>
       ${pen}
     </header>`}
     ${(e.text || !head) && html`<div class="jtx">${e.text && html`<${Clamp} text=${e.text}/>`}${!head && pen}</div>`}
@@ -1082,13 +1105,70 @@ function CloudPanel() {
     catch (e) { setUp(''); flash('上傳中斷，連上網路後再按一次'); }
   };
   const out = async () => { if (!(await confirm('登出這支手機？手機上的資料會留著，下次登入會再同步。', '登出'))) return open('settings'); await C.signOut(); };
-  return html`<div class="grp">雲端同步</div>
-    <p class="muted" style="margin:0 0 10px">${email}・${sync.busy ? '同步中…' : sync.err || '上次同步 ' + when}${C.env !== 'prod' ? '・測試環境' : ''}</p>
+  const { people, me } = useApp(); const mine = people[me];
+  return html`<div class="grp">我的帳號</div>
+    <button class="prow" onClick=${() => open('profile')}><${Avatar} m=${mine || { name: email }} size=${44}/><span><b>${(mine && mine.name) || email.split('@')[0]}</b><small>${email}</small></span><${Icon} n="next"/></button>
+    <div class="grp">雲端同步</div>
+    <p class="muted" style="margin:0 0 10px">${sync.busy ? '同步中…' : sync.err || '上次同步 ' + when}${C.env !== 'prod' ? '・測試環境' : ''}</p>
     <div class="menu">
+      <button onClick=${() => open('activity')}><${Icon} n="clock"/>最近的修改</button>
       <button onClick=${() => runSync()}><${Icon} n="load"/>立即同步</button>
       <button disabled=${!!up} onClick=${upload}><${Icon} n="save"/>${up || '上傳這支手機的日記到雲端'}</button>
       <button class="dan" onClick=${out}><${Icon} n="close"/>登出</button>
     </div>`;
+}
+async function squareAvatar(file, px = 160) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const s = Math.min(img.width, img.height), c = document.createElement('canvas'); c.width = c.height = px;
+    c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, px, px);
+    return c.toDataURL('image/jpeg', .82);
+  } finally { URL.revokeObjectURL(url); }
+}
+function ProfileSheet() {
+  const { people, me, close, flash, refreshPeople, open } = useApp();
+  const m0 = people[me] || {};
+  const [f, setF] = useState({ name: m0.name || '', avatar: m0.avatar || null, color: m0.color || ACCENTS[5] });
+  const [busy, setBusy] = useState(false);
+  const pick = async ev => { const file = ev.target.files[0]; ev.target.value = ''; if (!file) return;
+    try { const a = await squareAvatar(file); setF(x => ({ ...x, avatar: a })); } catch (e) { flash('這張照片讀不出來'); } };
+  const save = async () => {
+    const name = f.name.trim(); if (!name) return flash('名字不能空白');
+    setBusy(true);
+    try { await C.saveProfile({ name: name.slice(0, 40), avatar: f.avatar, color: f.color }); await refreshPeople(); flash('已更新'); open('settings'); }
+    catch (e) { flash(navigator.onLine === false ? '沒有網路，連上後再存' : '儲存失敗'); }
+    setBusy(false);
+  };
+  return html`<${Sheet} title="個人資料" onClose=${() => open('settings')} footer=${html`<button class="btn" onClick=${() => open('settings')}>取消</button><button class="btn pri" disabled=${busy} onClick=${save}>${busy ? html`<span class="spinner sm"></span>` : '儲存'}</button>`}>
+    <div class="pfav"><${Avatar} m=${{ ...f, name: f.name || '?' }} size=${96}/>
+      <div class="pfbtn"><label class="btn filebtn"><${Icon} n="cam"/>換頭像<input type="file" accept="image/*" onChange=${pick}/></label>
+      ${f.avatar && html`<button class="btn" onClick=${() => setF(x => ({ ...x, avatar: null }))}>改用文字</button>`}</div></div>
+    <${F} label="顯示名稱" help="寫日記、改行程時，另一半會看到這個名字"><${Txt} v=${f.name} set=${v => setF(x => ({ ...x, name: v }))} maxlength="40"/><//>
+    <div class="grp">顏色</div>
+    <div class="swatches">${ACCENTS.map(c => html`<button type="button" aria-label=${'顏色 ' + c} aria-pressed=${f.color === c} style=${{ background: c }} onClick=${() => setF(x => ({ ...x, color: c }))}></button>`)}</div>
+  <//>`;
+}
+const ago = iso => { const d = new Date(iso), s = (Date.now() - d) / 1000;
+  if (s < 60) return '剛剛'; if (s < 3600) return Math.floor(s / 60) + ' 分鐘前';
+  const hm = d.toLocaleTimeString('zh-TW', { hour:'2-digit', minute:'2-digit', hour12:false });
+  if (new Date().toDateString() === d.toDateString()) return '今天 ' + hm;
+  return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm; };
+function ActivitySheet() {
+  const { people, data, open } = useApp();
+  const [rows, setRows] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { C.getActivity(150).then(setRows, () => setErr(navigator.onLine === false ? '沒有網路，連上後再看' : '讀不到紀錄')); }, []);
+  const tname = id => { const t = data.trips.find(x => x.id === id); return t ? t.title : ''; };
+  return html`<${Sheet} title="最近的修改" onClose=${() => open('settings')}>
+    ${err && html`<p class="muted">${err}</p>`}
+    ${!rows && !err && html`<p class="muted"><span class="spinner sm"></span> 讀取中…</p>`}
+    ${rows && !rows.length && html`<p class="muted">還沒有任何修改紀錄。</p>`}
+    ${rows && rows.length > 0 && html`<ol class="acts">${rows.map(r => { const m = people[r.user_id]; return html`<li>
+      ${m ? html`<${Avatar} m=${m} size=${32}/>` : html`<span class="av sys" aria-hidden="true">✎</span>`}
+      <div><p><b>${m ? m.name : '系統'}</b> ${r.summary}</p><small>${ago(r.at)}${r.trip_id && tname(r.trip_id) ? '・' + tname(r.trip_id) : ''}</small></div>
+    </li>`; })}</ol>`}
+    <p class="muted" style="margin-top:12px">紀錄由資料庫自動寫入，只能看、不能改。「系統」是直接在資料庫更新的內容（例如 Claude 幫忙改的行程）。</p>
+  <//>`;
 }
 function Login({ mode }) {
   const { flash, setAuth, prefs, setPrefs } = useApp();
@@ -1183,7 +1263,7 @@ function ConfirmSheet({ msg, ok, res }) {
   return html`<${Sheet} title="確認" onClose=${() => done(false)} footer=${html`<button class="btn" onClick=${() => done(false)}>取消</button><button class="btn pri" style="background:#B3412F;border-color:#B3412F" onClick=${() => done(true)}>${ok}</button>`}>
     <p style="margin:4px 0 8px;line-height:1.75">${msg}</p><//>`;
 }
-const SHEETS = { newer:NewerSheet, daynote:DayNoteSheet, entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet };
+const SHEETS = { newer:NewerSheet, daynote:DayNoteSheet, entry:EntrySheet, jbackup:JBackupSheet, cover:CoverSheet, day:DaySheet, stop:StopSheet, check:CheckSheet, section:SectionSheet, tripmenu:TripMenu, export:ExportSheet, import:ImportSheet, settings:Settings, confirm:ConfirmSheet, profile:ProfileSheet, activity:ActivitySheet };
 
 render(html`<${App}/>`, document.getElementById('app'));
 

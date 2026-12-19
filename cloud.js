@@ -15,7 +15,7 @@ export const needPassword = /type=(invite|recovery)/.test(location.hash);
 
 /* ── Sync bookkeeping, kept per environment ── */
 const SK = 'travel:sync:' + env;
-const blank = () => ({ tc: null, jc: null, th: {}, eh: {}, up: {}, de: [], at: null });
+const blank = () => ({ tc: null, jc: null, th: {}, eh: {}, up: {}, de: [], at: null, wm: 0, who: {} });
 let S = (() => { try { return { ...blank(), ...(JSON.parse(localStorage.getItem(SK) || 'null') || {}) }; } catch (e) { return blank(); } })();
 const saveS = () => { try { localStorage.setItem(SK, JSON.stringify(S)); } catch (e) {} };
 export const lastSync = () => S.at;
@@ -33,7 +33,7 @@ export const tripDoc = t => { const c = { ...t }; delete c.newer; delete c.edite
 export async function session() { if (!sb) return null; const { data } = await sb.auth.getSession(); return data.session; }
 export function onAuth(fn) { if (!sb) return () => {}; const { data } = sb.auth.onAuthStateChange((ev, s) => fn(ev, s)); return () => data.subscription.unsubscribe(); }
 export async function signIn(email, password) { const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password }); if (error) throw error; }
-export async function signOut() { await sb.auth.signOut(); }
+export async function signOut() { meCache = null; await sb.auth.signOut(); }
 export async function setPassword(password) { const { error } = await sb.auth.updateUser({ password }); if (error) throw error; history.replaceState(null, '', location.pathname); }
 export async function sendReset(email) { const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname }); if (error) throw error; }
 export async function isMember() {
@@ -85,12 +85,19 @@ export function markEntryDeleted(id) { if (!S.de.includes(id)) S.de.push(id); de
 export function reuploadAll() { S.eh = {}; S.up = {}; saveS(); }
 
 export async function pullJournal() {
-  let q = sb.from('journal_entries').select('id,data,deleted,updated_at').order('updated_at', { ascending: true });
+  if (!S.wm) {   // first time: learn who wrote the entries that are already in the cloud
+    const { data: all, error: e0 } = await sb.from('journal_entries').select('id,created_by,updated_by');
+    if (e0) throw e0;
+    for (const r of all) S.who[r.id] = { by: r.created_by, ed: r.updated_by };
+    S.wm = 1;
+  }
+  let q = sb.from('journal_entries').select('id,data,deleted,updated_at,created_by,updated_by').order('updated_at', { ascending: true });
   if (S.jc) q = q.gt('updated_at', S.jc);
   const { data, error } = await q; if (error) throw error;
   let changed = 0;
   for (const r of data) {
     S.jc = r.updated_at;
+    if (r.created_by || r.updated_by) { S.who[r.id] = { by: r.created_by, ed: r.updated_by }; changed++; }
     const mine = await J.get(r.id);
     if (mine && S.eh[r.id] && hash(entryDoc(mine)) !== S.eh[r.id]) continue;   // local edit not sent yet
     if (r.deleted) {
@@ -134,6 +141,8 @@ export async function pushJournal(onStep) {
     for (const pid of e.photos || []) await uploadPhoto(pid);
     const { error } = await sb.from('journal_entries').upsert({ id: e.id, trip_id: e.tripId || null, data: entryDoc(e), deleted: false });
     if (error) throw error;
+    const me = await myId();
+    S.who[e.id] = { by: (S.who[e.id] && S.who[e.id].by) || me, ed: me };
     S.eh[e.id] = hash(entryDoc(e)); saveS();
     if (onStep) onStep(++n, todo.length);
   }
@@ -167,3 +176,29 @@ export function listen(fn) {
   return () => { sb.removeChannel(ch); };
 }
 export function stamp() { S.at = new Date().toISOString(); saveS(); }
+
+/* ── People: display name, avatar and colour for each member ── */
+let meCache = null;
+export async function myId() { if (meCache) return meCache; const s = await session(); meCache = s && s.user ? s.user.id : null; return meCache; }
+const MK = 'travel:members:' + env;
+export function cachedMembers() { try { return JSON.parse(localStorage.getItem(MK) || '{}') || {}; } catch (e) { return {}; } }
+export async function getMembers() {
+  const { data, error } = await sb.from('members').select('user_id,name,avatar,color'); if (error) throw error;
+  const map = {}; for (const m of data) map[m.user_id] = { id: m.user_id, name: m.name, avatar: m.avatar, color: m.color };
+  try { localStorage.setItem(MK, JSON.stringify(map)); } catch (e) {}
+  return map;
+}
+export async function saveProfile(p) {
+  const id = await myId(); const { error } = await sb.from('members').update(p).eq('user_id', id); if (error) throw error;
+}
+/* A new account starts with the part of its email before @ as its name */
+export async function ensureName(map) {
+  const s = await session(); if (!s || !s.user) return false;
+  const m = map[s.user.id]; if (!m || m.name) return false;
+  await saveProfile({ name: (s.user.email || '').split('@')[0].slice(0, 40) }); return true;
+}
+export const whoWrote = id => S.who[id] || null;
+export async function getActivity(limit = 100) {
+  const { data, error } = await sb.from('activity').select('id,at,user_id,trip_id,kind,summary').order('at', { ascending: false }).limit(limit);
+  if (error) throw error; return data;
+}
