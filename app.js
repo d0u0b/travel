@@ -1,9 +1,11 @@
 import { html, render, useState, useEffect, useRef, useMemo, useContext, createContext } from './vendor/preact-htm.js';
 import { startFx, FX } from './fx.js';
-import { J, jid, makePhoto, exifDate, photoUrl, cachedUrl, forget, askPersist, exportJournal, importJournal } from './journal.js';
+import { J, jid, makePhoto, exifDate, photoUrl, cachedUrl, forget, askPersist, exportJournal, importJournal, setRemote } from './journal.js';
+import * as C from './cloud.js';
 
 /* ── Constants ── */
-const KEY = 'travel:v1', PREF = 'travel:prefs';
+/* A test environment keeps its own copy on the phone so it never touches the real one */
+const KEY = C.env === 'local' || C.env === 'prod' ? 'travel:v1' : `travel:${C.env}:v1`, PREF = 'travel:prefs';
 const MON = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 const WD = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
 const WDZ = ['日','一','二','三','四','五','六'];
@@ -162,10 +164,14 @@ function App() {
   const [prefs, setPrefs] = useState(store.prefs());
   const [journal, setJournal] = useState([]);
   const [viewer, setViewer] = useState(null);
+  /* off: no cloud configured (old local-only mode) · loading · out: login · guest: logged in but not on the members list · setpw · in */
+  const [auth, setAuth] = useState(C.cloudOn ? 'loading' : 'off');
+  const [sync, setSync] = useState({ busy:false, err:'', at:C.lastSync() });
+  const authRef = useRef(auth); authRef.current = auth;
   useEffect(() => { J.all().then(es => setJournal(es || [])).catch(() => {}); }, []);
   const reloadJournal = () => J.all().then(es => setJournal(es || [])).catch(() => {});
-  const saveEntry = async e => { await J.put(e); setJournal(js => [...js.filter(x => x.id !== e.id), e]); askPersist(); };
-  const delEntry = async e => { await J.del(e.id); for (const p of e.photos || []) { await J.delPhoto(p); forget(p); } setJournal(js => js.filter(x => x.id !== e.id)); };
+  const saveEntry = async e => { await J.put(e); setJournal(js => [...js.filter(x => x.id !== e.id), e]); askPersist(); soon(); };
+  const delEntry = async e => { await J.del(e.id); for (const p of e.photos || []) { await J.delPhoto(p); forget(p); } setJournal(js => js.filter(x => x.id !== e.id)); if (C.cloudOn) C.markEntryDeleted(e.id); soon(); };
   const seed = useRef(null), tt = useRef(0);
 
   const [dir, setDir] = useState('fade');
@@ -185,6 +191,7 @@ function App() {
   }, []);
   useEffect(() => {
     const local = store.load();
+    if (C.cloudOn) { const d = local && Array.isArray(local.trips) ? local : { version:1, trips:[] }; d.trips.forEach(normTrip); setData(d); return; }
     fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(s => {
       seed.current = s;
       let d = local && Array.isArray(local.trips) ? local : null; const updatedNames = [];
@@ -211,6 +218,55 @@ function App() {
   function flash(msg) { setToast(msg); clearTimeout(tt.current); tt.current = setTimeout(() => setToast(''), 2600); }
   const commit = fn => setData(d => { const n = clone(d); fn(n); n.trips.forEach(normTrip); return n; });
   const updTrip = (id, fn, soft) => commit(d => { const t = d.trips.find(x => x.id === id); if (t) { fn(t); t.updated = new Date().toISOString(); if (!soft) t.edited = true; } });
+
+  /* ── Cloud sync: pull what the other phone changed, then push what this phone changed ── */
+  const dataRef = useRef(data); dataRef.current = data;
+  const busy = useRef(false), again = useRef(false), timer = useRef(0), fromSync = useRef(false);
+  async function runSync() {
+    if (!C.cloudOn || authRef.current !== 'in' || !dataRef.current) return;
+    if (busy.current) { again.current = true; return; }
+    busy.current = true; setSync(x => ({ ...x, busy:true }));
+    try {
+      const apply = await C.pullTrips(dataRef.current.trips, normTrip);
+      let cur = dataRef.current;
+      if (apply.length) {
+        cur = clone(cur);
+        for (const a of apply) { const k = cur.trips.findIndex(t => t.id === a.id);
+          if (a.deleted) { if (k >= 0) cur.trips.splice(k, 1); cur.deleted = [...new Set([...(cur.deleted || []), a.id])]; }
+          else if (k >= 0) cur.trips[k] = a.trip; else cur.trips.push(a.trip); }
+        fromSync.current = true; dataRef.current = cur; setData(cur);
+      }
+      await C.pushTrips(cur.trips, cur.deleted);
+      if (await C.pullJournal()) await reloadJournal();
+      await C.pushJournal();
+      C.stamp(); setSync({ busy:false, err:'', at:C.lastSync() });
+    } catch (e) {
+      setSync(x => ({ ...x, busy:false, err: navigator.onLine === false ? '離線中，連上網路會自動同步' : '同步失敗，稍後會再試' + (e && e.message ? '（' + e.message + '）' : '') }));
+    } finally { busy.current = false; if (again.current) { again.current = false; soon(300); } }
+  }
+  function soon(ms = 1200) { if (!C.cloudOn) return; clearTimeout(timer.current); timer.current = setTimeout(runSync, ms); }
+  useEffect(() => { if (!data) return; if (fromSync.current) { fromSync.current = false; return; } soon(); }, [data]);
+  useEffect(() => { if (auth === 'in' && data) runSync(); }, [auth, !!data]);
+  useEffect(() => {
+    if (!C.cloudOn) return;
+    setRemote(C.fetchPhoto);
+    const check = async s => {
+      if (!s) return setAuth('out');
+      if (C.needPassword) return setAuth('setpw');
+      try { setAuth((await C.isMember()) ? 'in' : 'guest'); } catch (e) { setAuth('in'); }   // offline: trust the saved login
+    };
+    C.session().then(check, () => setAuth('out'));
+    const off = C.onAuth((ev, s) => {
+      if (ev === 'PASSWORD_RECOVERY') return setAuth('setpw');
+      if (ev === 'SIGNED_OUT') return setAuth('out');
+      if (ev === 'SIGNED_IN' && authRef.current !== 'setpw' && authRef.current !== 'in') check(s);
+    });
+    const stopLive = C.listen(() => soon(400));
+    const wake = () => { if (document.visibilityState === 'visible') soon(200); };
+    addEventListener('online', wake); document.addEventListener('visibilitychange', wake);
+    const iv = setInterval(() => { if (document.visibilityState === 'visible') runSync(); }, 60000);
+    return () => { off(); stopLive(); removeEventListener('online', wake); document.removeEventListener('visibilitychange', wake); clearInterval(iv); };
+  }, []);
   const sheetRef = useRef(null); const [closing, setClosing] = useState(false);
   const show = sh => { sheetRef.current = sh; setClosing(false); setSheet(sh); };
   const open = (kind, props = {}) => show({ kind, props });
@@ -218,11 +274,13 @@ function App() {
     setTimeout(() => { if (sheetRef.current === cur) { sheetRef.current = null; setSheet(null); setClosing(false); } }, 200); };
   const confirm = (msg, ok = '確定') => new Promise(res => show({ kind:'confirm', props:{ msg, ok, res } }));
 
-  useEffect(() => { if (!data) return; const sp = document.getElementById('splash'); if (!sp) return;
+  useEffect(() => { if (!data || auth === 'loading') return; const sp = document.getElementById('splash'); if (!sp) return;
     const wait = Math.max(0, 2700 - performance.now());
-    const t = setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 700); }, wait); return () => clearTimeout(t); }, [!!data]);
+    const t = setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 700); }, wait); return () => clearTimeout(t); }, [!!data, auth === 'loading']);
   if (!data) return null;
-  const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed, journal, saveEntry, delEntry, reloadJournal, setViewer };
+  const api = { data, commit, updTrip, edit, setEdit, open, close, flash, confirm, prefs, setPrefs, seed, journal, saveEntry, delEntry, reloadJournal, setViewer, auth, setAuth, sync, runSync };
+  if (auth === 'loading') return null;
+  if (auth === 'out' || auth === 'guest' || auth === 'setpw') return html`<${Ctx.Provider} value=${api}><${Login} mode=${auth}/>${toast && html`<div class="toast" role="status">${toast}</div>`}<//>`;
   const S = sheet && SHEETS[sheet.kind];
   return html`<${Ctx.Provider} value=${api}>
     <div class=${'page ' + dir} key=${location.hash || '#home'}>
@@ -624,8 +682,8 @@ function JournalTab({ t, ents: all }) {
     </div>
     ${all.length > 0 && html`<div class="chips jf" role="tablist">${[['all','全部'],['text','只看文字'],['photo','只看照片']].map(([k, l]) => html`<button role="tab" aria-selected=${only === k} onClick=${() => setOnly(k)}>${l}</button>`)}</div>`}
     ${jdays.length > 1 && html`<nav class="jjump" aria-label="跳到某一天">${jdays.map(({ d, note }) => { const dt = pd(d.date); return html`<button type="button" onClick=${() => { const el = document.getElementById('jd-' + d.date); if (el) el.scrollIntoView({ behavior:'smooth', block:'start' }); }}>${dt.getMonth()+1}/${dt.getDate()}${note && MOODS[note.mood] ? ' ' + MOODS[note.mood][0] : ''}</button>`; })}</nav>`}
-    ${all.length > 0 && html`<p class="muted jsum">${ents.length} 則・${photos} 張照片，只存在這支手機上</p>`}
-    ${!all.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>照片和文字只會存在這支手機上。</p>`}
+    ${all.length > 0 && html`<p class="muted jsum">${ents.length} 則・${photos} 張照片，${C.cloudOn ? '兩支手機會同步' : '只存在這支手機上'}</p>`}
+    ${!all.length && html`<p class="empty">旅行中，在地點上點「記一筆」，或按上面的按鈕寫下今天的感覺。<br/>${C.cloudOn ? '照片和文字會同步到另一半的手機。' : '照片和文字只會存在這支手機上。'}</p>`}
     ${t.days.map((d, i) => { const de = ents.filter(e => e.date === d.date); if (!de.length) return null; const dt = pd(d.date);
       const note = de.find(e => e.kind === 'day'), rest = de.filter(e => e.kind !== 'day');
       return html`<section class="jdaysec" id=${'jd-' + d.date}><a class="jdh" href=${'#' + dayHash(t.id, i+1)}><b>${dt.getDate()}</b><span>${WD[dt.getDay()]}</span><em>${d.title || '第 ' + (i+1) + ' 天'}</em>${note && MOODS[note.mood] && html`<i class="jmood">${MOODS[note.mood][0]}</i>`}<${Icon} n="next"/></a>
@@ -1012,6 +1070,67 @@ function ImportSheet() {
     <${F} label="或貼上匯出的內容"><${Area} v=${txt} set=${setTxt} rows="6"/><//>
   <//>`;
 }
+function CloudPanel() {
+  const { sync, runSync, confirm, flash, open } = useApp();
+  const [email, setEmail] = useState(''); const [up, setUp] = useState('');
+  useEffect(() => { C.session().then(s => setEmail(s && s.user ? s.user.email : '')); }, []);
+  const when = sync.at ? new Date(sync.at).toLocaleString('zh-TW', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' }) : '還沒同步過';
+  const upload = async () => {
+    if (!(await confirm('把這支手機上的所有日記和照片上傳到雲端？手機上的資料會留著，雲端已有的不會重複。', '上傳'))) return open('settings');
+    open('settings'); C.reuploadAll(); setUp('上傳中…');
+    try { await C.pushJournal((n, all) => setUp(`上傳日記 ${n} / ${all}`)); setUp(''); flash('日記都上傳好了'); runSync(); }
+    catch (e) { setUp(''); flash('上傳中斷，連上網路後再按一次'); }
+  };
+  const out = async () => { if (!(await confirm('登出這支手機？手機上的資料會留著，下次登入會再同步。', '登出'))) return open('settings'); await C.signOut(); };
+  return html`<div class="grp">雲端同步</div>
+    <p class="muted" style="margin:0 0 10px">${email}・${sync.busy ? '同步中…' : sync.err || '上次同步 ' + when}${C.env !== 'prod' ? '・測試環境' : ''}</p>
+    <div class="menu">
+      <button onClick=${() => runSync()}><${Icon} n="load"/>立即同步</button>
+      <button disabled=${!!up} onClick=${upload}><${Icon} n="save"/>${up || '上傳這支手機的日記到雲端'}</button>
+      <button class="dan" onClick=${out}><${Icon} n="close"/>登出</button>
+    </div>`;
+}
+function Login({ mode }) {
+  const { flash, setAuth } = useApp();
+  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  const msg = e => /Invalid login/i.test(e.message || '') ? 'Email 或密碼不對' : /rate|too many/i.test(e.message || '') ? '試太多次了，等一下再試' : navigator.onLine === false ? '沒有網路，連上後再登入' : (e.message || '登入失敗');
+  const login = async ev => { ev.preventDefault(); if (!email || !pw) return; setBusy(true); setErr('');
+    try { await C.signIn(email, pw); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const savePw = async ev => { ev.preventDefault(); if (pw.length < 8) return setErr('密碼至少 8 個字'); if (pw !== pw2) return setErr('兩次輸入的密碼不一樣');
+    setBusy(true); setErr('');
+    try { await C.setPassword(pw); flash('密碼設好了'); setAuth((await C.isMember()) ? 'in' : 'guest'); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const reset = async () => { if (!email) return setErr('先填 Email，再按忘記密碼'); setBusy(true); setErr('');
+    try { await C.sendReset(email); flash('重設密碼的信寄出了，請收信'); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const out = async () => { await C.signOut(); };
+  return html`<main class="login">
+    <div class="lgcard">
+      <svg class="lgmark" viewBox="0 0 120 120" aria-hidden="true"><path d="M30 96 C 30 60, 90 70, 84 34" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 9"/><circle cx="30" cy="96" r="5" fill="currentColor"/><path d="M84 12c-9 0-16 7-16 16 0 12 16 28 16 28s16-16 16-28c0-9-7-16-16-16z" fill="#C9734A"/><circle cx="84" cy="28" r="5.5" fill="var(--card)"/></svg>
+      <h1>旅程手帖</h1>
+      ${mode === 'guest' ? html`
+        <p class="muted">這個帳號還沒加入成員名單，加進去之後重新登入就能用。</p>
+        <button class="btn wide" onClick=${out}>換個帳號登入</button>`
+      : mode === 'setpw' ? html`
+        <p class="muted">幫這個帳號設定密碼，之後用 Email 和這組密碼登入。</p>
+        <form onSubmit=${savePw}>
+          <${F} label="新密碼"><${Txt} type="password" v=${pw} set=${setPw} autocomplete="new-password"/><//>
+          <${F} label="再輸入一次"><${Txt} type="password" v=${pw2} set=${setPw2} autocomplete="new-password"/><//>
+          ${err && html`<p class="lgerr" role="alert">${err}</p>`}
+          <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '設定密碼'}</button>
+        </form>`
+      : html`
+        <p class="muted">登入後，兩支手機的行程和日記會同步。</p>
+        <form onSubmit=${login}>
+          <${F} label="Email"><${Txt} type="email" v=${email} set=${setEmail} autocomplete="username" inputmode="email"/><//>
+          <${F} label="密碼"><${Txt} type="password" v=${pw} set=${setPw} autocomplete="current-password"/><//>
+          ${err && html`<p class="lgerr" role="alert">${err}</p>`}
+          <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '登入'}</button>
+        </form>
+        <button class="lglink" type="button" onClick=${reset}>忘記密碼</button>`}
+      ${C.env !== 'prod' && html`<p class="lgenv">測試環境</p>`}
+    </div>
+  </main>`;
+}
 function Settings() {
   const { data, close, open, prefs, setPrefs, confirm, commit, seed, flash } = useApp();
   let size = 0; try { size = (localStorage.getItem(KEY) || '').length; } catch (e) {}
@@ -1019,7 +1138,7 @@ function Settings() {
     flash('更新中…');
     try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
     try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); } catch (e) {}
-    try { const s = await fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.json());
+    if (!C.cloudOn) try { const s = await fetch('data/trips.json?t=' + Date.now(), { cache:'no-store' }).then(r => r.json());
       commit(d => { d.trips = d.trips.map(t => { const st = s.trips.find(x => x.id === t.id); return st && (st.rev || 1) > (t.rev || 1) ? carryLocal(clone(st), t) : t; }); }); } catch (e) {}
     setTimeout(() => location.replace(location.pathname + '?v=' + Date.now() + location.hash), 400);
   };
@@ -1029,14 +1148,15 @@ function Settings() {
   return html`<${Sheet} title="設定" onClose=${close}>
     <div class="grp">外觀</div>
     <div class="opts">${[['auto','跟隨系統'],['light','淺色'],['dark','深色']].map(([k, l]) => html`<button aria-pressed=${(prefs.theme || 'auto') === k} onClick=${() => setPrefs({ ...prefs, theme:k })}>${l}</button>`)}</div>
+    ${C.cloudOn && html`<${CloudPanel}/>`}
     <div class="grp">資料</div>
     <div class="menu">
       <button onClick=${() => open('export', {})}><${Icon} n="save"/>匯出全部旅程</button>
       <button onClick=${() => open('import')}><${Icon} n="load"/>匯入旅程</button>
       <button onClick=${hardUpdate}><${Icon} n="load"/>更新到最新版</button>
-      <button class="dan" onClick=${reset}><${Icon} n="trash"/>重設為原始資料</button>
+      ${!C.cloudOn && html`<button class="dan" onClick=${reset}><${Icon} n="trash"/>重設為原始資料</button>`}
     </div>
-    <p class="muted">資料存在這支手機的瀏覽器裡（約 ${Math.round(size / 1024)} KB），不會自動同步到其他裝置；換手機前先匯出。${data.trips.length} 趟旅程。</p>
+    <p class="muted">${C.cloudOn ? `這支手機也存了一份（約 ${Math.round(size / 1024)} KB），沒網路時照樣能看。` : `資料存在這支手機的瀏覽器裡（約 ${Math.round(size / 1024)} KB），不會自動同步到其他裝置；換手機前先匯出。`}${data.trips.length} 趟旅程。</p>
     <p class="muted">加到主畫面：iPhone 用 Safari 的「分享 → 加入主畫面」，Android 用 Chrome 選單的「安裝應用程式」。</p>
   <//>`;
 }

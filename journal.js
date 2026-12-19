@@ -1,6 +1,8 @@
 /* Travel journal storage: entries and photos live in IndexedDB on this device, apart from the trip plans,
    so updating a trip never touches what you wrote. */
-const DB = 'travel-journal';
+const CFG = window.TRAVEL_CLOUD || null;
+/* A test environment keeps its own copy so it never mixes with the real journal on the same phone */
+const DB = 'travel-journal' + (CFG && CFG.env && CFG.env !== 'prod' ? '-' + CFG.env : '');
 let dbp = null;
 function db() {
   if (!dbp) dbp = new Promise((res, rej) => {
@@ -18,6 +20,7 @@ function tx(store, mode, fn) {
 }
 export const J = {
   all: () => tx('entries', 'readonly', s => s.getAll()),
+  get: id => tx('entries', 'readonly', s => s.get(id)),
   put: e => tx('entries', 'readwrite', s => s.put(e)),
   del: id => tx('entries', 'readwrite', s => s.delete(id)),
   has: id => tx('entries', 'readonly', s => s.getKey(id)),
@@ -74,12 +77,31 @@ export async function makePhoto(blob, id) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* Photos made on the other phone come from the cloud the first time they're needed, then stay here */
+let remote = null;
+export const setRemote = fn => { remote = fn; };
+const inflight = new Map();
+export async function photoBlob(id, kind) {
+  let p = await J.getPhoto(id);
+  if (p && p[kind]) return p[kind];
+  if (!remote) return null;
+  const k = id + ':' + kind;
+  if (!inflight.has(k)) inflight.set(k, (async () => {
+    try {
+      const got = await remote(id, kind); if (!got || !got[kind]) return null;
+      const cur = (await J.getPhoto(id)) || { id };
+      await J.putPhoto({ ...cur, ...got }); return got[kind];
+    } catch (e) { return null; } finally { inflight.delete(k); }
+  })());
+  return inflight.get(k);
+}
+
 /* Object URLs for display, made once per photo */
 const urls = new Map();
 export async function photoUrl(id, kind) {
   const k = id + ':' + kind; if (urls.has(k)) return urls.get(k);
-  const p = await J.getPhoto(id); if (!p) return null;
-  const u = URL.createObjectURL(kind === 'full' ? p.full : p.thumb); urls.set(k, u); return u;
+  const b = await photoBlob(id, kind === 'full' ? 'full' : 'thumb'); if (!b) return null;
+  const u = URL.createObjectURL(b); urls.set(k, u); return u;
 }
 export const cachedUrl = (id, kind) => urls.get(id + ':' + kind) || null;
 export function forget(id) { for (const k of ['full', 'thumb']) { const u = urls.get(id + ':' + k); if (u) { URL.revokeObjectURL(u); urls.delete(id + ':' + k); } } }
@@ -91,7 +113,7 @@ const toDataUrl = b => new Promise((res, rej) => { const r = new FileReader(); r
 export async function exportJournal(entries, onStep) {
   const photos = {}; let n = 0;
   for (const e of entries) for (const pid of e.photos || []) {
-    const p = await J.getPhoto(pid); if (p) photos[pid] = await toDataUrl(p.full);
+    const b = await photoBlob(pid, 'full'); if (b) photos[pid] = await toDataUrl(b);
     if (onStep) onStep(++n);
   }
   return JSON.stringify({ kind: 'travel-journal', version: 1, exported: new Date().toISOString(), entries, photos });
