@@ -295,7 +295,7 @@ function App() {
       ${route.v === 'trip' && html`<${Trip} id=${route.id}/>`}
       ${route.v === 'day' && html`<${Day} id=${route.id} n=${route.n}/>`}
     </div>
-    ${S && html`<div class=${closing ? 'shwrap out' : 'shwrap'}><${S} ...${sheet.props}/></div>`}
+    ${S && html`<div class=${closing ? 'shwrap out' : 'shwrap'} key=${'sh-' + (prefs.theme || 'auto')}><${S} ...${sheet.props}/></div>`}
     ${viewer && html`<${Viewer} ...${viewer} onClose=${() => setViewer(null)}/>`}
     ${toast && html`<div class="toast" role="status">${toast}</div>`}
   <//>`;
@@ -661,7 +661,7 @@ function Author({ id }) {
   const w = C.whoWrote(id) || { by: me };
   const by = people[w.by], ed = w.ed && w.ed !== w.by ? people[w.ed] : null;
   if (!by) return null;
-  return html`<span class="who" title=${ed ? `${by.name} 寫的，${ed.name} 改過` : `${by.name} 寫的`}><${Avatar} m=${by} size=${20}/><span>${by.name}${ed ? html`<i>・${ed.name} 改過</i>` : ''}</span></span>`;
+  return html`<span class="who" title=${ed ? `${by.name} 寫的，${ed.name} 改過` : `${by.name} 寫的`}><${Avatar} m=${by} size=${20}/><span class="wn">${by.name}${ed ? html`<i>・${ed.name} 改過</i>` : ''}</span></span>`;
 }
 function Timeline({ ents, t, day, showStop }) {
   const { open, setViewer } = useApp();
@@ -1105,15 +1105,12 @@ function CloudPanel() {
     catch (e) { setUp(''); flash('上傳中斷，連上網路後再按一次'); }
   };
   const out = async () => { if (!(await confirm('登出這支手機？手機上的資料會留著，下次登入會再同步。', '登出'))) return open('settings'); await C.signOut(); };
-  const { people, me } = useApp(); const mine = people[me];
-  return html`<div class="grp">我的帳號</div>
-    <button class="prow" onClick=${() => open('profile')}><${Avatar} m=${mine || { name: email }} size=${44}/><span><b>${(mine && mine.name) || email.split('@')[0]}</b><small>${email}</small></span><${Icon} n="next"/></button>
-    <div class="grp">雲端同步</div>
+  return html`<div class="grp">雲端同步</div>
     <p class="muted" style="margin:0 0 10px">${sync.busy ? '同步中…' : sync.err || '上次同步 ' + when}${C.env !== 'prod' ? '・測試環境' : ''}</p>
     <div class="menu">
       <button onClick=${() => open('activity')}><${Icon} n="clock"/>最近的修改</button>
-      <button onClick=${() => runSync()}><${Icon} n="load"/>立即同步</button>
-      <button disabled=${!!up} onClick=${upload}><${Icon} n="save"/>${up || '上傳這支手機的日記到雲端'}</button>
+      <button onClick=${() => runSync()}><${Icon} n="sync"/>立即同步</button>
+      <button disabled=${!!up} onClick=${upload}><${Icon} n="load"/>${up || '上傳這支手機的日記到雲端'}</button>
       <button class="dan" onClick=${out}><${Icon} n="close"/>登出</button>
     </div>`;
 }
@@ -1169,6 +1166,12 @@ function ActivitySheet() {
     </li>`; })}</ol>`}
     <p class="muted" style="margin-top:12px">紀錄由資料庫自動寫入，只能看、不能改。「系統」是直接在資料庫更新的內容（例如 Claude 幫忙改的行程）。</p>
   <//>`;
+}
+function AccountRow() {
+  const { people, me, open } = useApp(); const mine = people[me];
+  const [email, setEmail] = useState('');
+  useEffect(() => { C.session().then(s => setEmail(s && s.user ? s.user.email : '')); }, []);
+  return html`<button class="prow" onClick=${() => open('profile')}><${Avatar} m=${mine || { name: email || '?' }} size=${48}/><span class="pt"><b>${(mine && mine.name) || email.split('@')[0]}</b><small>${email}</small></span><${Icon} n="next"/></button>`;
 }
 function Login({ mode }) {
   const { flash, setAuth, prefs, setPrefs } = useApp();
@@ -1243,6 +1246,7 @@ function Settings() {
     if (!seed.current) return flash('讀不到原始資料');
     commit(d => { d.trips = clone(seed.current.trips); d.deleted = []; }); flash('已重設'); go(''); };
   return html`<${Sheet} title="設定" onClose=${close}>
+    ${C.cloudOn && html`<${AccountRow}/>`}
     <div class="grp">外觀</div>
     <div class="opts">${[['auto','跟隨系統'],['light','淺色'],['dark','深色']].map(([k, l]) => html`<button aria-pressed=${(prefs.theme || 'auto') === k} onClick=${() => setPrefs({ ...prefs, theme:k })}>${l}</button>`)}</div>
     ${C.cloudOn && html`<${CloudPanel}/>`}
