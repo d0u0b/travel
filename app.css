@@ -531,3 +531,5 @@ button.pic{cursor:zoom-in}
 .lgerr{margin:-4px 0 12px;color:#B3412F;font-size:14px}
 .lglink{margin-top:14px;background:none;border:0;color:var(--mut);font-size:14px;text-decoration:underline;cursor:pointer;min-height:44px}
 .lgenv{margin:12px 0 0;font-size:12px;color:#B3412F;letter-spacing:.1em}
+.login{position:relative}
+.lgtheme{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));right:14px;width:44px;height:44px}
