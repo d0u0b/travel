@@ -1096,14 +1096,21 @@ function Login({ mode }) {
   const dark = prefs.theme === 'dark' || (prefs.theme !== 'light' && sysDark);
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const msg = e => /Invalid login/i.test(e.message || '') ? 'Email 或密碼不對' : /rate|too many/i.test(e.message || '') ? '試太多次了，等一下再試' : navigator.onLine === false ? '沒有網路，連上後再登入' : (e.message || '登入失敗');
+  const [forgot, setForgot] = useState(false); const [sent, setSent] = useState(false);
+  const msg = e => { const m = (e && e.message) || '';
+    if (/email rate limit|over_email_send/i.test(m + (e && e.code || ''))) return '寄信次數到上限了（免費方案每小時只能寄幾封），大約一小時後再試';
+    if (/Invalid login/i.test(m)) return 'Email 或密碼不對';
+    if (/rate|too many/i.test(m)) return '試太多次了，等一下再試';
+    if (navigator.onLine === false) return '沒有網路，連上後再試';
+    return m || '登入失敗'; };
   const login = async ev => { ev.preventDefault(); if (!email || !pw) return; setBusy(true); setErr('');
     try { await C.signIn(email, pw); } catch (e) { setErr(msg(e)); } setBusy(false); };
   const savePw = async ev => { ev.preventDefault(); if (pw.length < 8) return setErr('密碼至少 8 個字'); if (pw !== pw2) return setErr('兩次輸入的密碼不一樣');
     setBusy(true); setErr('');
     try { await C.setPassword(pw); flash('密碼設好了'); setAuth((await C.isMember()) ? 'in' : 'guest'); } catch (e) { setErr(msg(e)); } setBusy(false); };
-  const reset = async () => { if (!email) return setErr('先填 Email，再按忘記密碼'); setBusy(true); setErr('');
-    try { await C.sendReset(email); flash('重設密碼的信寄出了，請收信'); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const reset = async ev => { ev.preventDefault(); if (!email) return setErr('請填 Email'); setBusy(true); setErr('');
+    try { await C.sendReset(email); setSent(true); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const toForgot = v => { setForgot(v); setErr(''); setSent(false); };
   const out = async () => { await C.signOut(); };
   return html`<main class="login">
     <button type="button" class="ib lgtheme" aria-label=${dark ? '換成淺色' : '換成深色'} onClick=${() => setPrefs({ ...prefs, theme: dark ? 'light' : 'dark' })}><${Icon} n=${dark ? 'sun' : 'moon'}/></button>
@@ -1121,6 +1128,14 @@ function Login({ mode }) {
           ${err && html`<p class="lgerr" role="alert">${err}</p>`}
           <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '設定密碼'}</button>
         </form>`
+      : forgot ? html`
+        <p class="muted">填登入用的 Email，會寄一封信，點信裡的連結就能設定新密碼。</p>
+        ${sent ? html`<p class="lgok" role="status">信寄出了，去收信吧。沒看到的話也看一下垃圾郵件。</p>` : html`<form onSubmit=${reset}>
+          <${F} label="Email"><${Txt} type="email" v=${email} set=${setEmail} autocomplete="username" inputmode="email"/><//>
+          ${err && html`<p class="lgerr" role="alert">${err}</p>`}
+          <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '寄重設密碼的信'}</button>
+        </form>`}
+        <button class="lglink" type="button" onClick=${() => toForgot(false)}>回到登入</button>`
       : html`
         <form onSubmit=${login}>
           <${F} label="Email"><${Txt} type="email" v=${email} set=${setEmail} autocomplete="username" inputmode="email"/><//>
@@ -1128,7 +1143,7 @@ function Login({ mode }) {
           ${err && html`<p class="lgerr" role="alert">${err}</p>`}
           <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '登入'}</button>
         </form>
-        <button class="lglink" type="button" onClick=${reset}>忘記密碼</button>`}
+        <button class="lglink" type="button" onClick=${() => toForgot(true)}>忘記密碼・第一次設定密碼</button>`}
       ${C.env !== 'prod' && html`<p class="lgenv">測試環境</p>`}
     </div>
   </main>`;
