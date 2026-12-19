@@ -1091,7 +1091,9 @@ function CloudPanel() {
     </div>`;
 }
 function Login({ mode }) {
-  const { flash, setAuth } = useApp();
+  const { flash, setAuth, prefs, setPrefs } = useApp();
+  const sysDark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+  const dark = prefs.theme === 'dark' || (prefs.theme !== 'light' && sysDark);
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const msg = e => /Invalid login/i.test(e.message || '') ? 'Email 或密碼不對' : /rate|too many/i.test(e.message || '') ? '試太多次了，等一下再試' : navigator.onLine === false ? '沒有網路，連上後再登入' : (e.message || '登入失敗');
@@ -1104,6 +1106,7 @@ function Login({ mode }) {
     try { await C.sendReset(email); flash('重設密碼的信寄出了，請收信'); } catch (e) { setErr(msg(e)); } setBusy(false); };
   const out = async () => { await C.signOut(); };
   return html`<main class="login">
+    <button type="button" class="ib lgtheme" aria-label=${dark ? '換成淺色' : '換成深色'} onClick=${() => setPrefs({ ...prefs, theme: dark ? 'light' : 'dark' })}><${Icon} n=${dark ? 'sun' : 'moon'}/></button>
     <div class="lgcard">
       <svg class="lgmark" viewBox="0 0 120 120" aria-hidden="true"><path d="M30 96 C 30 60, 90 70, 84 34" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 9"/><circle cx="30" cy="96" r="5" fill="currentColor"/><path d="M84 12c-9 0-16 7-16 16 0 12 16 28 16 28s16-16 16-28c0-9-7-16-16-16z" fill="#C9734A"/><circle cx="84" cy="28" r="5.5" fill="var(--card)"/></svg>
       <h1>旅程手帖</h1>
@@ -1119,7 +1122,6 @@ function Login({ mode }) {
           <button class="btn pri wide" disabled=${busy}>${busy ? html`<span class="spinner sm"></span>` : '設定密碼'}</button>
         </form>`
       : html`
-        <p class="muted">登入後，兩支手機的行程和日記會同步。</p>
         <form onSubmit=${login}>
           <${F} label="Email"><${Txt} type="email" v=${email} set=${setEmail} autocomplete="username" inputmode="email"/><//>
           <${F} label="密碼"><${Txt} type="password" v=${pw} set=${setPw} autocomplete="current-password"/><//>
