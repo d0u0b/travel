@@ -519,3 +519,40 @@ button.pic{cursor:zoom-in}
 .tlth{flex:none;position:relative;width:88px;height:88px;padding:0;border:0;border-radius:10px;overflow:hidden;background:var(--soft);cursor:zoom-in}
 .tlth .pic{position:absolute;inset:0;border-radius:0}
 .tlth span{position:absolute;right:5px;bottom:5px;background:rgba(0,0,0,.55);color:#fff;font:400 12px/1 var(--fn);padding:4px 6px;border-radius:6px}
+
+/* Login */
+.login{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 22px}
+.lgcard{width:100%;max-width:380px;background:var(--card);border-radius:18px;box-shadow:var(--sh);padding:30px 24px 24px;text-align:center}
+.lgcard form{text-align:start;margin-top:18px}
+.lgmark{width:72px;height:72px;color:var(--ink);margin:0 auto 6px;display:block}
+.lgcard h1{margin:0 0 6px;font:600 22px/1.4 var(--ff);letter-spacing:.3em;padding-left:.3em}
+.lgcard .muted{margin:0 0 4px;line-height:1.7}
+.lgcard .btn.pri{width:100%;margin-top:4px}
+.lgerr{margin:-4px 0 12px;color:#B3412F;font-size:14px}
+.lglink{margin-top:14px;background:none;border:0;color:var(--mut);font-size:14px;text-decoration:underline;cursor:pointer;min-height:44px}
+.lgenv{margin:12px 0 0;font-size:12px;color:#B3412F;letter-spacing:.1em}
+.login{position:relative}
+.lgtheme{position:absolute;top:calc(14px + env(safe-area-inset-top,0px));right:14px;width:44px;height:44px}
+.lgok{margin:14px 0 4px;padding:12px 14px;border-radius:10px;background:var(--soft);line-height:1.7;text-align:start}
+
+/* People */
+.av{display:inline-grid;place-items:center;flex:none;aspect-ratio:1;border-radius:50%;color:#fff;font-weight:600;line-height:1;object-fit:cover;overflow:hidden}
+.av.sys{width:32px;height:32px;background:var(--soft);color:var(--mut);font-size:14px}
+.who{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--mut);min-width:0;margin-left:auto;white-space:nowrap}
+.who .wn{overflow:hidden;text-overflow:ellipsis;max-width:9em}
+.who i{font-style:normal}
+.tlh .who + .ib.sm,.jent header .who + .ib{margin-left:0}
+.dnotec header .who{margin-left:auto}
+.prow{display:flex;align-items:center;gap:14px;width:100%;padding:12px 10px 12px 12px;border:0;border-radius:14px;background:var(--soft);cursor:pointer;text-align:left;margin:4px 0 6px}
+.prow > svg{color:var(--mut)}
+.prow .pt{flex:1;display:flex;flex-direction:column;min-width:0}
+.prow b{font-weight:500}.prow small{color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis}
+.pfav{display:flex;align-items:center;gap:18px;margin:4px 0 18px}
+.pfbtn{display:grid;gap:8px}
+.swatches{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+.swatches button{width:40px;height:40px;border-radius:50%;border:3px solid var(--card);box-shadow:0 0 0 1px var(--line);cursor:pointer}
+.swatches button[aria-pressed=true]{box-shadow:0 0 0 2px var(--ink)}
+.acts{list-style:none;margin:0;padding:0}
+.acts li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.acts p{margin:0;line-height:1.6;font-size:15px}.acts b{font-weight:500}
+.acts small{color:var(--mut);font-size:12.5px}
